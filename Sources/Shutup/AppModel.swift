@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
             }
         }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: mayRestart)
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: { [quietStart] in !quietStart.isRunning && mayRestart() })
     }
 
     /// The choice is saved first: if something goes wrong, the next start finishes it.

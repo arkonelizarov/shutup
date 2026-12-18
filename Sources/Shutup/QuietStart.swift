@@ -14,7 +14,8 @@ final class QuietStart {
     private var ours: Set<String> = []
     private var watching: [Watch<NSRunningApplication>] = []
     private var observers: [NSObjectProtocol] = []
-    private var isRunning = false
+    /// An update must wait until this is over, or the apps would show themselves and their list would be lost.
+    private(set) var isRunning = false
 
     func open(_ ids: [String], exceptions: Set<String>) async {
         isRunning = true
