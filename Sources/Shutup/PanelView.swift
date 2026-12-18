@@ -1,0 +1,210 @@
+import ShutupCore
+import SwiftUI
+
+enum FooterItem { case add, launch, update, quit }
+
+struct PanelView: View {
+    @ObservedObject var model: AppModel
+    /// The footer icon under the pointer.
+    @State var hovered: FooterItem?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let choices = model.choices { AppPicker(model: model, apps: choices) } else { main }
+        }
+        .padding(14)
+        .frame(width: 290)
+        // Opaque, so the desktop does not show through (also in screenshots).
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+    }
+
+    @ViewBuilder private var main: some View {
+        header
+        if model.exceptions.isEmpty {
+            Text("All apps start hidden. Add exceptions with +.").font(.callout).foregroundStyle(.secondary).frame(height: 18)
+        } else if model.exceptions.count > 8 {
+            ScrollView { rows }.frame(height: 300)
+        } else {
+            rows
+        }
+        footer
+    }
+
+    /// The one switch: after a restart all apps start hidden, except the ones below.
+    /// A message takes the place of the title, so the window does not jump.
+    private var header: some View {
+        HStack {
+            if let message = model.message {
+                Text(message).font(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(model.isOn ? "Quiet after restart" : "Noisy after restart").font(.headline).accessibilityHidden(true)
+            }
+            Spacer(minLength: 8)
+            Toggle("Quiet after restart", isOn: Binding(get: { model.isOn }, set: { model.setOn($0) }))
+                .toggleStyle(.switch).controlSize(.small).tint(.green).labelsHidden()
+        }
+        .frame(height: 19)
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Open as usual").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            ForEach(model.exceptions) { app in
+                HStack(spacing: 8) {
+                    Image(nsImage: AppList.icon(app.id)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
+                    Text(app.name).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+                .contextMenu { Button("Delete", role: .destructive) { model.remove(app) } }
+                .accessibilityAction(named: "Delete") { model.remove(app) }
+            }
+        }
+        .opacity(model.isOn ? 1 : 0.45)
+    }
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            Button { model.openList() } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.primary)
+                .onHover { hover(.add, $0) }
+                .accessibilityLabel("Add an exception")
+            Spacer().overlay(alignment: hovered == .add ? .leading : .trailing) { tip }
+            // 16 points between the icons: each has 5 more on every side to click.
+            HStack(spacing: 6) {
+                button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
+                    .accessibilityLabel("Auto-launch")
+                    .accessibilityValue(model.autoLaunch ? "On" : "Off")
+                button(.update, model.autoUpdate ? .updateOn : .updateOff, isOn: model.autoUpdate) { model.autoUpdate.toggle() }
+                    .accessibilityLabel("Auto-update")
+                    .accessibilityValue(model.autoUpdate ? "On" : "Off")
+                    .accessibilityHint([model.updateNote, "Version \(version)"].compactMap { $0 }.joined(separator: ". "))
+                button(.quit, .quit) { NSApp.terminate(nil) }
+                    .accessibilityLabel("Quit Shutup")
+            }
+            // The space to click around the icons takes no room in the window.
+            .padding(.horizontal, -5)
+            .padding(.vertical, -6.5)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .onDisappear { hovered = nil }
+    }
+
+    private func button(_ item: FooterItem, _ icon: FooterIcon, isOn: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            icon.image.frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isOn ? Color.accentColor : .primary.opacity(hovered == item ? 1 : 0.68))
+        .onHover { hover(item, $0) }
+    }
+
+    /// Shown at once, unlike the system tooltip, which waits. It uses the free space next to the icons, so it covers nothing.
+    @ViewBuilder private var tip: some View {
+        if let tipText {
+            Text(tipText)
+                .font(.caption)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12)))
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var tipText: String? {
+        switch hovered {
+        case .add: "Add an exception"
+        case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
+        case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
+        case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
+        case .quit: "Quit"
+        case nil: nil
+        }
+    }
+
+    private func hover(_ icon: FooterItem, _ inside: Bool) {
+        if inside { hovered = icon } else if hovered == icon { hovered = nil }
+    }
+}
+
+/// Every installed app, with a search. The arrow keys choose, Return adds, Escape goes back.
+private struct AppPicker: View {
+    @ObservedObject var model: AppModel
+    let apps: [AppInfo]
+    @State private var text = ""
+    @State private var hovered: String?
+    /// Chosen with the arrow keys; otherwise Return takes the first one.
+    @State private var chosen: String?
+
+    private var found: [AppInfo] { Search.filter(apps, text) { $0.name } }
+    private var next: AppInfo? { found.first { $0.id == chosen } ?? found.first }
+
+    private func move(_ step: Int, _ scroll: ScrollViewProxy) {
+        let found = found
+        guard !found.isEmpty else { return }
+        let index = found.firstIndex { $0.id == chosen } ?? (text.isEmpty ? -1 : 0)
+        chosen = found[min(max(index + step, 0), found.count - 1)].id
+        hovered = nil
+        scroll.scrollTo(chosen)
+    }
+
+    var body: some View {
+        ScrollViewReader { scroll in VStack(alignment: .leading, spacing: 12) { content(scroll) } }
+    }
+
+    @ViewBuilder private func content(_ scroll: ScrollViewProxy) -> some View {
+        HStack(spacing: 8) {
+            Button { model.closeList() } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.borderless)
+                .font(.system(size: 13, weight: .medium))
+                .accessibilityLabel("Back")
+            SearchField(text: $text, move: { move($0, scroll) }, submit: { if let next { model.add(next) } }, cancel: { model.closeList() })
+                .onChange(of: text) { chosen = nil }
+        }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                rows(found)
+            }
+        }
+        .frame(height: 300)
+        .padding(.horizontal, -8)
+        .overlay { if found.isEmpty, !apps.isEmpty { Text("No such app").font(.callout).foregroundStyle(.secondary) } }
+        Button("Not in the list? Choose a file…") { model.chooseApp() }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private func rows(_ apps: [AppInfo]) -> some View {
+        ForEach(apps) { app in
+            Button { model.add(app) } label: { row(app) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isNext(app) ? .isSelected : [])
+                .onHover { hovered = $0 ? app.id : (hovered == app.id ? nil : hovered) }
+        }
+    }
+
+    /// What Return adds is marked once the search or the arrow keys are used.
+    private func isNext(_ app: AppInfo) -> Bool { (chosen != nil || !text.isEmpty) && app == next }
+
+    private func row(_ app: AppInfo) -> some View {
+        let isMarked = hovered == app.id || (hovered == nil && isNext(app))
+        return HStack(spacing: 8) {
+            Image(nsImage: AppList.icon(app.id, path: app.path)).resizable().frame(width: 20, height: 20).accessibilityHidden(true)
+            Text(app.name).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(isMarked ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+    }
+}

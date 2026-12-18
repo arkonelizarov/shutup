@@ -1,0 +1,70 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" alt="Shutup icon: three stacked pebbles">
+
+# Shutup
+
+**Your Mac restarts. Nobody jumps at you.**
+
+The apps you had open come back hidden. Their windows wait until you click.
+
+### [Download for Mac](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip)
+
+<img src="docs/screenshot.png" width="420" alt="The Shutup window: Quiet after restart is on, and Mail, Calendar and Notes open as usual">
+
+</div>
+
+Shutup is a free, open-source Mac app that keeps app windows from flooding the screen after a restart. It lives in the menu
+bar and is made for people who keep many apps open.
+
+## What it does
+
+After a restart, macOS can open your last apps again with all their windows, even when "Reopen windows when logging back in"
+is off. Shutup opens them instead, hidden. They are in the Dock, ready, and out of your way.
+
+It also hides apps that start by themselves at login.
+
+Want to see some apps right away? Add them as exceptions, and they open as usual.
+
+## Get started
+
+1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip), move it to Applications and open it.
+2. Turn on the switch.
+3. Click **+** to add exceptions, if you want any. Right-click one to delete it.
+
+Shutup needs a Mac with Apple silicon and macOS 14 or later. Keep Auto-launch on: Shutup can only work if it starts with
+your Mac.
+
+To remove it, turn off the switch and Auto-launch, quit Shutup and move it to the Trash. Turning off the switch gives macOS its
+own setting back. Only a small settings file stays in `~/Library/Preferences`.
+
+## Questions
+
+**What does it cost?**
+Nothing. There is no trial, no subscription and no account.
+
+**Does it also work after the battery died?**
+It is made for that too. Shutup writes down which apps are open whenever that changes.
+
+**Can a window still show up?**
+Some apps insist on showing themselves. Shutup hides them again at once, so such a window may flash for a moment.
+
+**Will my documents and tabs come back?**
+That is up to each app. While the switch is on, macOS does not bring back windows for apps that leave this to it. Apps that
+remember their own tabs, as many browsers do, are not affected.
+
+**What if I open an app myself right after login?**
+Click it, and it stays open. If it starts slowly and hides once, click it again.
+
+**What happens when I quit Shutup?**
+macOS still opens nothing after a restart. Turn off the switch first if you want the old behaviour back.
+
+**Does it need any permissions?**
+No.
+
+**Does it work offline?**
+Yes. Shutup goes online only to ask GitHub for new versions. It has no ads and no tracking.
+
+---
+
+<sub>[How Shutup keeps you safe](docs/SECURITY-STANDARD-SUMMARY.md) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE)</sub>
