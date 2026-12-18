@@ -4,7 +4,7 @@
 
 # Shutup
 
-**Your Mac restarts. Nobody jumps at you.**
+**Restart in peace.**
 
 The apps you had open come back hidden. Their windows wait until you click.
 
