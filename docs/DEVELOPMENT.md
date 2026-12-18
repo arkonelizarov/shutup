@@ -21,5 +21,8 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 - **Stubborn apps** show themselves anyway. `Arrivals` hides them again, for 20 seconds and at most ten times, unless the
   user clicks and the app comes back. The watched `NSRunningApplication` objects must be kept, or macOS crashes the app.
 - **Exceptions** are opened as usual and never hidden.
-- **Updates** are downloaded at once and replace the app when its window is closed or has not been touched for five minutes.
+- **Unsaved documents.** With `ApplePersistence` false, AppKit still asks about an unsaved, untitled document when an app quits,
+  and brings its autosaved copy back after the app was killed. Tried with a small `NSDocument` app on macOS 27.0.
+- **Updates** are downloaded at once, in ten minutes at most, and replace the app when its window is closed or has not been
+  touched for five minutes, but never during the two minutes after login. `Reopen` then makes sure that the new copy runs.
 - **The window** opens when a person opens Shutup, but not at login or after an update.

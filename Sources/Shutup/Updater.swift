@@ -13,7 +13,12 @@ final class Updater {
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
     /// Keeps no cache or cookies on the Mac.
-    private let session = URLSession(configuration: .ephemeral)
+    private let session = {
+        let settings = URLSessionConfiguration.ephemeral
+        // Ten minutes for a whole answer, so a slow download cannot keep an update waiting for days.
+        settings.timeoutIntervalForResource = 600
+        return URLSession(configuration: settings)
+    }()
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
@@ -148,8 +153,7 @@ final class Updater {
         _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
-        reopen.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open -g \"$0\" --args \"$2\"",
-                            installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
+        reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
         // Quitting skips the usual cleanup.
         try? FileManager.default.removeItem(at: app.deletingLastPathComponent())

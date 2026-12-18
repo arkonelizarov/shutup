@@ -53,6 +53,9 @@ Some apps insist on showing themselves. Shutup hides them again at once, so such
 That is up to each app. While the switch is on, macOS does not bring back windows for apps that leave this to it. Apps that
 remember their own tabs, as many browsers do, are not affected.
 
+**Can I lose something I have not saved?**
+Shutup never closes an app. macOS still asks about unsaved documents before a restart, so save them or answer its question.
+
 **What if I open an app myself right after login?**
 Click it, and it stays open. If it starts slowly and hides once, click it again.
 
