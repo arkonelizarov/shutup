@@ -32,8 +32,9 @@ public enum AutoLaunch {
     public static func set(_ on: Bool, _ item: some LoginItem, app: String) -> String? {
         var hasFailed = false
         do {
-            if on, item.state != .on { try item.turnOn() }
-            if !on, item.state == .on { try item.turnOff() }
+            // Also before turning it on: a login item that is there already may lead to a disk image that was ejected.
+            if item.state == .on { try item.turnOff() }
+            if on { try item.turnOn() }
         } catch {
             hasFailed = true
         }

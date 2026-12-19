@@ -483,6 +483,18 @@ final class AutoLaunchTests: XCTestCase {
         XCTAssertNil(AutoLaunch.set(false, item, app: "Shutup"))
         XCTAssertEqual(item.state, .off)
         XCTAssertNil(AutoLaunch.set(false, item, app: "Shutup"))
+        XCTAssertEqual(item.calls, 4, "Turned on anew the second time")
+    }
+
+    /// Turned on in the disk image, so the login item may still lead there.
+    func testMakesTheLoginItemAnewAfterTheMove() {
+        let store = FakeStore(), item = FakeItem(.on)
+        AutoLaunch.remember(true, in: store, isPassing: true)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+        XCTAssertEqual(item.state, .on)
+        XCTAssertEqual(item.calls, 2, "Off and on again")
+        // And only once.
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
         XCTAssertEqual(item.calls, 2)
     }
 
