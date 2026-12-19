@@ -29,20 +29,26 @@ flowchart LR
 | `ShutupApp`, `MenuWindow`, `PanelView` | The icon, the window and what is in it |
 | `AppModel` | The switches, the exceptions and the messages |
 | `OpenApps`, `QuietStart` | Write down the open apps; open and hide them after login |
+| `OneCopy` | Quits older copies of Shutup that still run, for example one from Downloads |
 | `Updater` | Looks for a new version and installs it |
 | `Sources/ShutupCore` | Everything that can be decided and tested without a window or the real Mac |
 
 **Process.** macOS starts Shutup at login, or a person does. Nothing starts it again if it ends: apps stay as they are, and macOS still
 opens none after the next restart. After an update, a short `/bin/sh` script waits for the old copy to end and opens the new one.
 
-**Data.** All of it is in `~/Library/Preferences/co.superdone.shutup.plist`, written by macOS (`UserDefaults`) and read only by Shutup. A missing or
-damaged value counts as empty.
+**Data.** All of it is in `~/Library/Preferences/co.superdone.shutup.plist`, written by macOS (`UserDefaults`), which lets only this person read the
+file. Other programs of the same person can read and change it too, so nothing in it is trusted: a missing or damaged value counts as empty, an
+identifier is only looked up among the installed apps, and no value ever becomes a command. Time Machine backs the file up. On a new
+Mac the switch and the exceptions come along, and Shutup makes its setting of macOS again at its first start.
 
 | Key | What it is |
 | --- | --- |
-| `isOn`, `autoUpdate` | The switches |
+| `isOn` | The person's choice. The setting of macOS never stands for it |
+| `autoUpdate` | Whether new versions are installed |
 | `autoLaunch` | That Auto-launch was set once. Its real state is always asked from macOS |
 | `exceptions` | JSON, a list of `id` and `name` |
+| `damagedExceptions1`, … | A list of exceptions that could not be read, kept as it was |
+| `damagedExceptionsUntold` | That the window still has to say so |
 | `lastApps` | The identifiers of the open apps, only while the switch is on |
 | `reopeningBefore` | What `ApplePersistence` was before, while Shutup blocks it |
 
@@ -50,7 +56,11 @@ damaged value counts as empty.
 does not go there. The download starts at `github.com` too, and GitHub sends it on to its file server. `api.github.com` is not used: without an
 account it answers 60 questions an hour for everybody behind one address together.
 
-**From start to end.** Shutup turns Auto-launch on at the very first start. If the switch is on, it makes sure that `ApplePersistence` is false.
+**Temporary files.** An update is downloaded and unpacked in `Shutup-update-…` in the person's own temporary folder. The folder is removed after the
+update and after every failure.
+
+**From start to end.** A copy that starts quits older ones first. Shutup turns Auto-launch on at the very first start. If the switch is on, it makes sure that `ApplePersistence` is false. If it is off, it
+puts back what was there, in case the app ended before it could, and deletes the list of open apps.
 After a login it opens the last apps and hides what appears for two minutes. Only then does it write down the open apps again, so the old
 list survives if the power fails in between. A minute after the start, and then every hour, it looks for an update. Quitting changes no setting.
 
@@ -58,8 +68,12 @@ list survives if the power fails in between. A minute after the start, and then 
 
 | From | Checked in |
 | --- | --- |
+| Its own settings | `Choice.swift`, `Reopening.swift`, `ChosenApp.swift`, `LastApps.swift` |
 | GitHub's answer | `Release.swift` |
 | The download | `Download.swift` and `Unpack.swift`, then `Signature.swift` and the version, twice |
+
+**Like the other Superdone apps.** `Unpack` is the same file in all of them, and `Reopen`, `Version` and `AutoLaunch` work the same way. In Shutup, `Updater`
+only leads through the steps: `Release`, `Download` and `Install` in the core do them, so tests reach them without the app.
 
 **Decisions that are hard to undo.**
 
@@ -72,7 +86,8 @@ list survives if the power fails in between. A minute after the start, and then 
 
 - **macOS.** The login window writes down the open apps all the time and opens them after login, also with "Reopen windows
   when logging back in" off (seen on macOS 27.0). It skips this when the user's global `ApplePersistence` setting is false.
-  Apple does not document this setting. The switch sets it and puts back what was there before.
+  Apple does not document this setting. The switch sets it and puts back what was there before. If
+  nobody knows that any more, or someone else made the setting, Shutup leaves it, turns off all the same and says so.
 - **Last apps.** `OpenApps` writes down the apps with a Dock icon whenever one starts or ends. An app that ends is taken off
   the list ten seconds later, and not at all while the Mac shuts down, so the list survives a restart.
 - **After login** `QuietStart` opens these apps with `OpenConfiguration.hides`. For two minutes it also hides every other app
@@ -86,4 +101,5 @@ list survives if the power fails in between. A minute after the start, and then 
   when its window is closed or has not been touched for five minutes, but never during the two minutes after login. `Reopen`
   then makes sure that the new copy runs.
 - **Copies.** `scripts/build.sh` makes macOS forget the copies that it builds. Otherwise one of them could open at login.
-- **The window** opens when a person opens Shutup, but not at login or after an update.
+- **The window** opens when a person opens Shutup, but not at login or after an update. The file dialog closes it, so it opens
+  again afterwards, also after Cancel.

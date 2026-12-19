@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
-    /// After a restart, Shutup opens the last apps instead of macOS, and all of them start hidden.
+    /// After a restart, Shutup opens the last apps instead of macOS, and all of them start hidden. Always the person's own choice.
     @Published private(set) var isOn = false
     /// These open as usual.
     @Published private(set) var exceptions: [ChosenApp]
@@ -24,33 +24,31 @@ final class AppModel: ObservableObject {
     }
 
     private static let refused = "macOS did not accept the change. Try again."
-    private static let needsLaunch = "Turn on Auto-launch, or no apps will open after a restart."
+    private static let kept = "Apps will still not open after a restart. The README on GitHub can help."
     private let defaults: UserDefaults
-    private let reopening: Reopening
+    private let choice: Choice
     private let updater: Updater
     private let quietStart = QuietStart()
     private let openApps: OpenApps
+    /// Opens the window again after a file was chosen: it closes when the dialog takes the keyboard.
+    var openWindow: () -> Void = {}
 
     /// Does nothing to the Mac until `start`.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        reopening = Reopening(setting: ApplePersistence(), store: defaults)
+        choice = Choice(reopening: Reopening(setting: ApplePersistence(), store: defaults), store: defaults)
         openApps = OpenApps(store: defaults)
-        exceptions = ChosenApp.list(from: defaults.data(forKey: "exceptions"))
+        exceptions = ChosenApp.load(from: defaults)
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         updater = Updater(repository: info("ShutupUpdateRepository"), team: info("ShutupTeam"))
     }
 
-    /// `mayRestart` says whether an update would disturb nobody, `atLogin` whether the user has just logged in.
-    func start(atLogin: Bool, mayRestart: @escaping @MainActor () -> Bool) {
+    /// `mayRestart` says whether an update would disturb nobody, also given whether a quiet start is going on, and `atLogin`
+    /// whether the user has just logged in.
+    func start(atLogin: Bool, mayRestart: @escaping @MainActor (Bool) -> Bool) {
         message = AutoLaunch.firstStart(defaults, MainApp(), app: "Shutup")
         readSystem()
-        if defaults.bool(forKey: "isOn"), !isOn {
-            // Not `setOn`: it would write down the open apps before the last ones are back.
-            if !reopening.block() { message = Self.refused }
-            readSystem()
-        }
         if isOn {
             Task {
                 if atLogin { await quietStart.open(openApps.ids, exceptions: Set(exceptions.map(\.id))) }
@@ -59,27 +57,34 @@ final class AppModel: ObservableObject {
             }
         }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: { [quietStart] in !quietStart.isRunning && mayRestart() })
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: { [quietStart] in mayRestart(quietStart.isRunning) })
     }
 
-    /// The choice is saved first: if something goes wrong, the next start finishes it.
     func setOn(_ on: Bool) {
-        defaults.set(on, forKey: "isOn")
-        let isDone = on ? reopening.block() : reopening.unblock()
-        message = isDone ? nil : on ? Self.refused : "Another app keeps this on."
-        readSystem()
+        let result = choice.set(on)
+        isOn = choice.isOn
+        message = switch result {
+        case .done: isOn && !autoLaunch ? Notice.needsLaunch : nil
+        case .refused: Self.refused
+        case .kept: Self.kept
+        }
         if isOn {
             openApps.start()
-            if !autoLaunch { message = Self.needsLaunch }
         } else {
             quietStart.stop()
             openApps.stop()
         }
     }
 
-    /// Auto-launch and the switch may have been changed elsewhere meanwhile.
-    func readSystem() {
-        isOn = reopening.isBlocked
+    /// The window opens. Auto-launch and the setting of macOS may have been changed elsewhere meanwhile.
+    func opened() {
+        readSystem()
+        if message == nil { message = Notice.next(isOn: isOn, autoLaunch: autoLaunch, store: defaults) }
+    }
+
+    private func readSystem() {
+        if choice.settle() == .refused { message = Self.refused }
+        isOn = choice.isOn
         autoLaunch = MainApp().state == .on
     }
 
@@ -116,6 +121,7 @@ final class AppModel: ObservableObject {
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(filePath: "/Applications")
         NSApp.activate(ignoringOtherApps: true)
+        defer { openWindow() }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let app = AppList.app(at: url.path), app.id != Bundle.main.bundleIdentifier else {
             message = "This app cannot be an exception."
@@ -128,8 +134,7 @@ final class AppModel: ObservableObject {
 
     private func save(_ new: [ChosenApp]) {
         exceptions = new
-        // Encoding names and identifiers cannot fail.
-        defaults.set(try? JSONEncoder().encode(new), forKey: "exceptions")
+        ChosenApp.save(new, to: defaults)
     }
 
     // MARK: - Auto-launch
@@ -137,7 +142,7 @@ final class AppModel: ObservableObject {
     func setAutoLaunch(_ on: Bool) {
         defaults.set(on, forKey: "autoLaunch")
         message = AutoLaunch.set(on, MainApp(), app: "Shutup")
-        if !on, message == nil, isOn { message = Self.needsLaunch }
+        if !on, message == nil, isOn { message = Notice.needsLaunch }
         readSystem()
     }
 

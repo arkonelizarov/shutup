@@ -17,12 +17,15 @@ final class ShutupApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        OneCopy.quitOlder()
         NSApp.mainMenu = .shortcuts(app: "Shutup", closing: window)
         window.onEscape = { [model] in
             defer { model.closeList() }
             return model.choices != nil
         }
-        window.onOpen = { [model] in model.readSystem() }
+        window.onOpen = { [model] in model.opened() }
+        // A moment later, when the dialog is gone.
+        model.openWindow = { [window] in DispatchQueue.main.async { window.open() } }
         window.onClose = { [model] in
             model.closeList()
             model.message = nil
@@ -31,7 +34,7 @@ final class ShutupApp: NSObject, NSApplicationDelegate {
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
         motion.$position.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
         let isLogin = openedAtLogin
-        model.start(atLogin: isLogin, mayRestart: { [window] in window.mayRestart })
+        model.start(atLogin: isLogin, mayRestart: { [window] in window.mayRestart(isQuietStart: $0) })
         moveLogo()
         // At login and after an update only the icon appears. The menu bar places it a moment after launch, and the
         // window hangs under it.

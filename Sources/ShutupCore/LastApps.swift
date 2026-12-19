@@ -14,6 +14,12 @@ public struct LastApps {
     /// An app was opened, so the Mac is not shutting down after all.
     public mutating func stay() { isLeaving = false }
 
+    /// Writing down begins, perhaps again. A shutdown that was cancelled before no longer counts.
+    public mutating func start(_ ids: Set<String>) {
+        stay()
+        save(ids)
+    }
+
     public func save(_ ids: Set<String>) {
         let new = ids.sorted()
         if !isLeaving, new != self.ids { store.set(new, forKey: Self.key) }

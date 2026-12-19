@@ -20,7 +20,7 @@ MainActor.assumeIsolated {
     NSApp.setActivationPolicy(.accessory)
     NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("dark") ? .darkAqua : .aqua)
     AppModel.sample = (!CommandLine.arguments.contains("off"), !CommandLine.arguments.contains("empty"))
-    let view = NSHostingView(rootView: PanelView(model: AppModel()).environment(\.controlActiveState, .key))
+    let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: CommandLine.arguments.contains("move") ? .update : nil).environment(\.controlActiveState, .key))
     view.frame = NSRect(origin: .zero, size: view.fittingSize)
     let window = KeyWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.contentView = view
@@ -46,7 +46,7 @@ MainActor.assumeIsolated {
     let context = NSGraphicsContext(bitmapImageRep: out)!
     NSGraphicsContext.current = context
     let rect = NSRect(x: margin, y: margin, width: size.width, height: size.height)
-    let shape = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
+    let shape = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
     context.cgContext.saveGState()
     context.cgContext.setShadow(offset: CGSize(width: 0, height: -16), blur: 40, color: NSColor.black.withAlphaComponent(0.35).cgColor)
     NSColor.windowBackgroundColor.set()

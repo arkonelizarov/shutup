@@ -60,7 +60,12 @@ Shutup never closes an app. macOS still asks about unsaved documents before a re
 Click it, and it stays open. If it starts slowly and hides once, click it again.
 
 **What happens when I quit Shutup?**
-macOS still opens nothing after a restart. Turn off the switch first if you want the old behaviour back.
+Until you log in again, nothing. With Auto-launch on, Shutup then starts and opens the apps that were open when you quit it.
+With Auto-launch off, no apps open after a restart. Turn off the switch first if you want the old behaviour back.
+
+**Why do no apps open after a restart, although Shutup is off or gone?**
+The setting of macOS that Shutup uses is still there. Perhaps Shutup was removed while its switch was on, or you or another app made
+this setting. Install Shutup again and turn its switch off. If that does not help, run `defaults delete -g ApplePersistence` in Terminal.
 
 **Does it need any permissions?**
 No.

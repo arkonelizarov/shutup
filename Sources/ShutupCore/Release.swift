@@ -38,6 +38,15 @@ public struct Release: Equatable, Sendable {
         self.zip = zip
     }
 
+    /// Whether the app on the disk is older. Not the running one: a person may have replaced it by hand meanwhile.
+    public func isNewer(than app: URL) throws -> Bool {
+        guard let installed = Self.version(of: app) else { throw ShutupError("Could not read the installed version.") }
+        return installed < version
+    }
+
+    /// Whether the downloaded app is the version that was promised.
+    public func isInside(_ app: URL) -> Bool { Self.version(of: app) == version }
+
     /// Read from the disk every time. `Bundle` remembers its first answer for a path.
     public static func version(of app: URL) -> Version? {
         guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),

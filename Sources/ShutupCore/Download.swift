@@ -56,12 +56,23 @@ public enum Download {
 
     /// The app itself and nothing next to it. A link could lead to another app on this Mac.
     static func onlyApp(in folder: URL) throws -> URL {
-        guard try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["Shutup.app"],
+        guard try names(in: folder) == ["Shutup.app"],
               let app = Unpack.app(named: "Shutup.app", in: folder) else {
             throw ShutupError("The download is not a Shutup app.")
         }
         return app
     }
+}
+
+/// Every name in a folder. Not `FileManager`: it does not tell about names that begin with "._".
+private func names(in folder: URL) throws -> [String] {
+    guard let stream = opendir(folder.path) else { throw ShutupError("Could not read the download.") }
+    defer { closedir(stream) }
+    var names: [String] = []
+    while let entry = readdir(stream) {
+        names.append(withUnsafePointer(to: &entry.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) } })
+    }
+    return names.filter { $0 != "." && $0 != ".." }
 }
 
 /// Decides whether to go where an answer sends us. If not, that answer is the last one.

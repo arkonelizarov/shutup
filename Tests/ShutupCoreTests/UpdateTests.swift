@@ -1,9 +1,16 @@
 import XCTest
 @testable import ShutupCore
 
+/// Waits for the end, but not forever. `waitUntilExit` sometimes never returns after an `await`.
+func finish(_ process: Process) -> Bool {
+    for _ in 0..<6000 where process.isRunning { usleep(10_000) }
+    return !process.isRunning
+}
+
 /// Answers instead of the network. An address without an answer does not exist.
 private final class FakeGitHub: URLProtocol {
     struct Answer { var status = 200; var headers: [String: String] = [:]; var body = Data(); var breaks: URLError.Code? }
+    // Safe: a test sets these before its request and reads them after the answer, and the tests of a class run one after another.
     nonisolated(unsafe) static var answers: [String: Answer] = [:]
     nonisolated(unsafe) static var asked: [URLRequest] = []
 
@@ -94,7 +101,7 @@ final class UpdateTests: XCTestCase {
         ditto.executableURL = URL(filePath: "/usr/bin/ditto")
         ditto.arguments = ["-c", "-k", "--norsrc", "--noextattr"] + (keepParent ? ["--keepParent"] : []) + [app.path, zip.path]
         try ditto.run()
-        ditto.waitUntilExit()
+        XCTAssertTrue(finish(ditto))
         return try Data(contentsOf: zip)
     }
 
@@ -182,8 +189,14 @@ final class UpdateTests: XCTestCase {
         try makeApp("alone/Shutup.app")
         XCTAssertNoThrow(try Download.onlyApp(in: alone))
         try makeApp("more/Shutup.app")
-        try makeApp("more/Other.app")
-        XCTAssertThrowsError(try Download.onlyApp(in: more))
+        // Files with the last name are not shown by `FileManager`.
+        for other in ["Other.app", ".hidden", "._hidden"] {
+            let place = more.appending(path: other)
+            try Data().write(to: place)
+            XCTAssertThrowsError(try Download.onlyApp(in: more), other)
+            try files.removeItem(at: place)
+        }
+        XCTAssertNoThrow(try Download.onlyApp(in: more))
         for empty in [link, file] { try files.createDirectory(at: empty, withIntermediateDirectories: true) }
         XCTAssertThrowsError(try Download.onlyApp(in: link))
         try files.createSymbolicLink(at: link.appending(path: "Shutup.app"), withDestinationURL: alone.appending(path: "Shutup.app"))
@@ -235,7 +248,7 @@ final class UpdateTests: XCTestCase {
         process.arguments = arguments
         process.currentDirectoryURL = place
         try process.run()
-        process.waitUntilExit()
+        guard finish(process) else { return XCTFail("\(tool) does not end") }
         XCTAssertEqual(process.terminationStatus, 0, tool)
     }
 

@@ -108,7 +108,9 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                .fixedSize()
+                // The longest one needs two lines beside the icons.
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
