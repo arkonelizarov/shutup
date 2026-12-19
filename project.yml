@@ -31,7 +31,9 @@ targets:
         CFBundleIconFile: Shutup
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
         LSUIElement: true
+        NSHumanReadableCopyright: Copyright © 2026 Shutup authors. MIT License.
         ShutupTeam: $(DEVELOPMENT_TEAM)
         ShutupUpdateRepository: $(SHUTUP_UPDATE_REPOSITORY)
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: co.superdone.shutup } }
