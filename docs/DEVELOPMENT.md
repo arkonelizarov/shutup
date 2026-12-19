@@ -59,7 +59,7 @@ account it answers 60 questions an hour for everybody behind one address togethe
 **Temporary files.** An update is downloaded and unpacked in `Shutup-update-…` in the person's own temporary folder. The folder is removed after the
 update and after every failure.
 
-**From start to end.** Of several copies only the one started last stays, and the settings are read after the others have ended. Shutup turns Auto-launch on at the very first start. If the switch is on, it makes sure that `ApplePersistence` is false. If it is off, it
+**From start to end.** Of several copies only the one started last stays, and the settings are read after the others have ended. Shutup turns Auto-launch on at the very first start, but not while it runs from the disk image: then it asks to be moved. If the switch is on, it makes sure that `ApplePersistence` is false. If it is off, it
 puts back what was there, in case the app ended before it could, and deletes the list of open apps.
 After a login it opens the last apps and hides what appears for two minutes. Only then does it write down the open apps again, so the old
 list survives if the power fails in between. A minute after the start, and then every hour, it looks for an update. Quitting changes no setting.

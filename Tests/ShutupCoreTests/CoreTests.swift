@@ -95,6 +95,19 @@ final class ChoiceTests: XCTestCase {
         XCTAssertEqual(setting.value as? Bool, false, "Not Shutup's to change")
     }
 
+    /// Tried from the disk image first, then moved to Applications. Both copies share their settings.
+    func testAnotherCopyPutsBackWhatTheFirstOneFound() {
+        for before in [nil, true] as [Bool?] {
+            let setting = FakeSetting(before), store = FakeStore()
+            XCTAssertEqual(choice(setting, store).set(true), .done)
+            let moved = choice(setting, store)
+            XCTAssertEqual(moved.settle(), .done)
+            XCTAssertTrue(moved.isOn)
+            XCTAssertEqual(moved.set(false), .done)
+            XCTAssertEqual(setting.value as? Bool, before)
+        }
+    }
+
     func testCanBeTurnedOffWithDamagedSettings() {
         for damaged in ["what", 5] as [Any] {
             let setting = FakeSetting(false), store = FakeStore(["isOn": true, "reopeningBefore": damaged, "lastApps": ["a"]]), choice = choice(setting, store)
@@ -156,9 +169,29 @@ final class ChoiceTests: XCTestCase {
 final class NoticeTests: XCTestCase {
     func testAsksForAutoLaunchOnlyWhileItIsNeeded() {
         let store = FakeStore()
-        XCTAssertEqual(Notice.next(isOn: true, autoLaunch: false, store: store), Notice.needsLaunch)
-        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, store: store))
-        XCTAssertNil(Notice.next(isOn: false, autoLaunch: false, store: store))
+        XCTAssertEqual(Notice.next(isOn: true, autoLaunch: false, isPassing: false, store: store), Notice.needsLaunch)
+        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
+        XCTAssertNil(Notice.next(isOn: false, autoLaunch: false, isPassing: false, store: store))
+    }
+}
+
+final class PlaceTests: XCTestCase {
+    func testKnowsAReadOnlyVolume() {
+        // The volume of macOS itself is read-only, like a disk image.
+        XCTAssertTrue(Place.isPassing(URL(filePath: "/System/Library/CoreServices/Finder.app")))
+        XCTAssertFalse(Place.isPassing(FileManager.default.temporaryDirectory))
+        XCTAssertFalse(Place.isPassing(URL(filePath: "/Applications")))
+        XCTAssertFalse(Place.isPassing(URL(filePath: "/nowhere/Shutup.app")))
+    }
+
+    func testAsksToMoveBeforeAnythingElseButAProblem() {
+        for isOn in [false, true] {
+            for autoLaunch in [false, true] {
+                XCTAssertEqual(Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: true, store: FakeStore()), Notice.move)
+            }
+        }
+        let store = FakeStore([ChosenApp.untold: true])
+        XCTAssertEqual(Notice.next(isOn: true, autoLaunch: true, isPassing: true, store: store), Notice.damagedExceptions)
     }
 }
 
@@ -247,15 +280,15 @@ final class ChosenAppTests: XCTestCase {
     func testPutsADamagedListAsideAndSaysSoOnce() {
         let store = FakeStore()
         XCTAssertEqual(ChosenApp.load(from: store), [])
-        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, store: store))
+        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
         for (number, damaged) in [Data("shutup".utf8), 5].enumerated() {
             store.set(damaged, forKey: "exceptions")
             XCTAssertEqual(ChosenApp.load(from: store), [])
             XCTAssertEqual(ChosenApp.load(from: store), [], "Not put aside twice")
             ChosenApp.save([ChosenApp(id: "new", name: "New")], to: store)
             XCTAssertEqual(store.values["damagedExceptions\(number + 1)"] as? NSObject, damaged as? NSObject)
-            XCTAssertEqual(Notice.next(isOn: true, autoLaunch: true, store: store), Notice.damagedExceptions)
-            XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, store: store))
+            XCTAssertEqual(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store), Notice.damagedExceptions)
+            XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
         }
         XCTAssertEqual(store.values.count, 3)
     }
@@ -388,15 +421,40 @@ private final class FakeItem: LoginItem {
 final class AutoLaunchTests: XCTestCase {
     func testTurnsOnOnlyAtTheVeryFirstStart() {
         let store = FakeStore(), item = FakeItem(.off)
-        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
         XCTAssertEqual(item.state, .on)
         // Turned off by the user, in Shutup or in System Settings. A restart or an update leaves it so.
         for state in [LoginItemState.off, .needsApproval] {
             item.state = state
-            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
             XCTAssertEqual(item.state, state)
         }
         XCTAssertEqual(item.calls, 1)
+    }
+
+    func testAStartFromADiskImageIsNotTheFirst() {
+        let store = FakeStore(), item = FakeItem(.off)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: true))
+        XCTAssertEqual(item.calls, 0)
+        XCTAssertTrue(store.values.isEmpty)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+        XCTAssertEqual(item.state, .on)
+    }
+
+    func testAChoiceMadeInTheDiskImageHoldsAfterTheMove() {
+        for (choices, expected) in [([false], LoginItemState.off), ([false, true], .on)] {
+            let store = FakeStore(), item = FakeItem(.off)
+            for on in choices { AutoLaunch.remember(on, in: store, isPassing: true) }
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+            XCTAssertEqual(item.state, expected)
+        }
+        // In Applications nothing is turned on a second time, also not after it was turned off in System Settings.
+        for on in [false, true] {
+            let store = FakeStore(), item = FakeItem(.off)
+            AutoLaunch.remember(on, in: store, isPassing: false)
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+            XCTAssertEqual(item.calls, 0)
+        }
     }
 
     func testTurnsOnAndOff() {

@@ -17,6 +17,7 @@ import ShutupCore
         if CommandLine.arguments.contains("message") { message = "Allow Shutup in System Settings → General → Login Items." }
         if CommandLine.arguments.contains("kept") { message = "Apps will still not open after a restart. The README on GitHub can help." }
         if CommandLine.arguments.contains("damaged") { message = Notice.damagedExceptions }
+        if CommandLine.arguments.contains("image") { message = Notice.move }
         if CommandLine.arguments.contains("move") { updateNote = "Move Shutup to Applications to update" }
         if CommandLine.arguments.contains("list") {
             choices = AppList.installed().filter { $0.path?.hasPrefix("/System/Applications/") == true }

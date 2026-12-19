@@ -26,6 +26,7 @@ final class AppModel: ObservableObject {
     private static let refused = "macOS did not accept the change. Try again."
     private static let kept = "Apps will still not open after a restart. The README on GitHub can help."
     private let defaults: UserDefaults
+    private let isPassing = Place.isPassing(Bundle.main.bundleURL)
     private let choice: Choice
     private let updater: Updater
     private let quietStart = QuietStart()
@@ -47,7 +48,7 @@ final class AppModel: ObservableObject {
     /// `mayRestart` says whether an update would disturb nobody, also given whether a quiet start is going on, and `atLogin`
     /// whether the user has just logged in.
     func start(atLogin: Bool, mayRestart: @escaping @MainActor (Bool) -> Bool) {
-        message = AutoLaunch.firstStart(defaults, MainApp(), app: "Shutup")
+        message = AutoLaunch.firstStart(defaults, MainApp(), app: "Shutup", isPassing: isPassing)
         readSystem()
         if isOn {
             Task {
@@ -64,7 +65,7 @@ final class AppModel: ObservableObject {
         let result = choice.set(on)
         isOn = choice.isOn
         message = switch result {
-        case .done: isOn && !autoLaunch ? Notice.needsLaunch : nil
+        case .done: Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: isPassing)
         case .refused: Self.refused
         case .kept: Self.kept
         }
@@ -79,7 +80,7 @@ final class AppModel: ObservableObject {
     /// The window opens. Auto-launch and the setting of macOS may have been changed elsewhere meanwhile.
     func opened() {
         readSystem()
-        if message == nil { message = Notice.next(isOn: isOn, autoLaunch: autoLaunch, store: defaults) }
+        if message == nil { message = Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: isPassing, store: defaults) }
     }
 
     private func readSystem() {
@@ -140,10 +141,10 @@ final class AppModel: ObservableObject {
     // MARK: - Auto-launch
 
     func setAutoLaunch(_ on: Bool) {
-        defaults.set(on, forKey: "autoLaunch")
+        AutoLaunch.remember(on, in: defaults, isPassing: isPassing)
         message = AutoLaunch.set(on, MainApp(), app: "Shutup")
-        if !on, message == nil, isOn { message = Notice.needsLaunch }
         readSystem()
+        if message == nil { message = Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: isPassing) }
     }
 
     private struct MainApp: LoginItem {
