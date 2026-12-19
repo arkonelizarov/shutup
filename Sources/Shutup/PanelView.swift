@@ -53,13 +53,15 @@ struct PanelView: View {
         .frame(height: 19)
     }
 
+    /// While the switch is off, the rows are paler but still work, so their text stays easy to read.
     private var rows: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Open as usual").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text("Open as usual").font(.caption).foregroundStyle(.primary.opacity(0.68)).accessibilityAddTraits(.isHeader)
             ForEach(model.exceptions) { app in
                 HStack(spacing: 8) {
                     Image(nsImage: AppList.icon(app.id)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
-                    Text(app.name).lineLimit(1)
+                        .opacity(model.isOn ? 1 : 0.45)
+                    Text(app.name).lineLimit(1).foregroundStyle(.primary.opacity(model.isOn ? 1 : 0.68))
                     Spacer(minLength: 0)
                     // Always has its place, so nothing moves when it appears.
                     SymbolButton(name: "xmark") { model.remove(app) }
@@ -82,7 +84,6 @@ struct PanelView: View {
                 .padding(.horizontal, -8)
             }
         }
-        .opacity(model.isOn ? 1 : 0.45)
     }
 
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
