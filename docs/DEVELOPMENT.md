@@ -7,7 +7,7 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/build.sh` | Builds the app. Add `--install` to copy it to Applications, `--unsigned` to build without an Apple account. |
 | `scripts/build.sh --test` | Runs the tests. They use made-up settings and open no apps. |
 | `scripts/screenshot.sh OUTPUT.png` | Draws the window off screen. |
-| `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.zip`. |
+| `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.dmg`, which people download, and `build/Shutup.zip`, which updates use. Both hold the same app, and a release needs both. |
 
 ## Architecture
 

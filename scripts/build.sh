@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds Shutup with Xcode. Needs XcodeGen and Config/Local.xcconfig with your developer team.
 # Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release [BUILD_SETTING=VALUE ...]
-# --release signs with Developer ID, has Apple notarize the app and writes build/Shutup.zip for any Mac.
+# --release signs with Developer ID, has Apple notarize the app and writes build/Shutup.dmg
+# for people and build/Shutup.zip for updates, both with the same app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -30,7 +31,7 @@ fi
 if [[ ${1:-} == --release ]]; then
 	[[ -z $(git status --porcelain) ]] || { echo "Commit your changes first: a release is built from a commit." >&2; exit 1; }
 	archive=build/release.noindex/Shutup.xcarchive
-	rm -rf build/release.noindex build/Shutup.zip
+	rm -rf build/release.noindex build/Shutup.zip build/Shutup.dmg
 	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project Shutup.xcodeproj -scheme Shutup -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
@@ -50,6 +51,8 @@ if [[ ${1:-} == --release ]]; then
 			codesign --verify --deep --strict build/release.noindex/unzipped/Shutup.app ||
 				{ rm build/Shutup.zip; echo "The signature does not survive unzip." >&2; exit 1; }
 			echo "Ready: build/Shutup.zip"
+			# The image itself is not signed: that needs a Developer ID certificate on this Mac. The app inside is.
+			scripts/dmg/dmg.sh build/release.noindex/app/Shutup.app build/Shutup.dmg
 			finished=1
 			exit 0
 		fi

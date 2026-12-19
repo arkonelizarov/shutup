@@ -8,7 +8,7 @@
 
 The apps you had open come back hidden. Their windows wait until you click.
 
-### [Download for Mac](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip)
+### [Download for Mac](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.dmg)
 
 <img src="docs/screenshot.png" width="420" alt="The Shutup window: Quiet after restart is on, and Mail, Calendar and Notes open as usual">
 
@@ -28,7 +28,7 @@ Want to see some apps right away? Add them as exceptions, and they open as usual
 
 ## Get started
 
-1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip), move it to Applications and open it.
+1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.dmg), open it and drag Shutup to Applications. Then open Shutup.
 2. Turn on the switch.
 3. Click **+** to add exceptions, if you want any. Right-click one to delete it.
 
