@@ -176,10 +176,28 @@ final class NoticeTests: XCTestCase {
 }
 
 final class PlaceTests: XCTestCase {
-    func testKnowsAReadOnlyVolume() {
-        // The volume of macOS itself is read-only, like a disk image.
-        XCTAssertTrue(Place.isPassing(URL(filePath: "/System/Library/CoreServices/Finder.app")))
-        XCTAssertFalse(Place.isPassing(FileManager.default.temporaryDirectory))
+    private func hdiutil(_ arguments: String...) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/hdiutil")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        guard finish(process) else { process.terminate(); return -1 }
+        return process.terminationStatus
+    }
+
+    func testKnowsADiskImage() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ShutupTests-\(UUID().uuidString).noindex")
+        let inside = folder.appending(path: "inside"), image = folder.appending(path: "Test.dmg"), mount = folder.appending(path: "mount")
+        for one in [inside.appending(path: "Shutup"), mount] { try FileManager.default.createDirectory(at: one, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertFalse(Place.isPassing(inside.appending(path: "Shutup")))
+        XCTAssertEqual(try hdiutil("create", "-srcfolder", inside.path, "-volname", "ShutupTest", image.path), 0)
+        XCTAssertEqual(try hdiutil("attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path), 0)
+        // Runs before the folder is removed.
+        defer { XCTAssertEqual(try? hdiutil("detach", mount.path, "-force"), 0) }
+        XCTAssertTrue(Place.isPassing(mount.appending(path: "Shutup")))
         XCTAssertFalse(Place.isPassing(URL(filePath: "/Applications")))
         XCTAssertFalse(Place.isPassing(URL(filePath: "/nowhere/Shutup.app")))
     }
