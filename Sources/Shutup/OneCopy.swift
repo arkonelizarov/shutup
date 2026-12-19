@@ -1,21 +1,19 @@
 import AppKit
 import ShutupCore
 
-/// Keeps a single copy of Shutup running for this person.
+/// Makes sure that only one copy of the app runs. The rule is in `Copy`.
 @MainActor
 enum OneCopy {
-    /// Returns once the older copies have ended, so that only one ever writes the settings.
-    static func quitOlder() {
-        guard let id = Bundle.main.bundleIdentifier else { return }
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-        let older = RunningCopy.older(than: getpid(), in: running.map { RunningCopy(process: $0.processIdentifier, started: $0.launchDate) })
-        for app in running where older.contains(app.processIdentifier) {
-            app.terminate()
-            // Five seconds to end by itself, then one more after it was forced to.
-            for tenth in 0..<60 where kill(app.processIdentifier, 0) == 0 {
-                if tenth == 50 { app.forceTerminate() }
-                usleep(100_000)
-            }
+    /// Called before the settings are read, because the other copy may still save something while it quits.
+    static func keep(_ identifiers: [String]) {
+        // From here on other copies see this one. Of two that start together, at least the second one to get here sees the other.
+        _ = NSApplication.shared
+        guard let own = Copy(pid: getpid()) else { return }
+        let apps = identifiers.flatMap(NSRunningApplication.runningApplications(withBundleIdentifier:))
+        guard let others = own.toQuit(among: apps.compactMap { Copy(pid: $0.processIdentifier) }) else { exit(0) }
+        func app(_ copy: Copy) -> NSRunningApplication? { apps.first { $0.processIdentifier == copy.pid } }
+        if !Copy.quit(others, ask: { app($0)?.terminate() }, force: { app($0)?.forceTerminate() }) {
+            NSLog("Another copy does not quit.")
         }
     }
 }

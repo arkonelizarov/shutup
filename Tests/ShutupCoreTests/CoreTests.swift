@@ -162,23 +162,57 @@ final class NoticeTests: XCTestCase {
     }
 }
 
-final class RunningCopyTests: XCTestCase {
-    private func older(_ own: Int32, _ copies: [(Int32, Double?)]) -> [Int32] {
-        RunningCopy.older(than: own, in: copies.map { RunningCopy(process: $0.0, started: $0.1.map(Date.init(timeIntervalSince1970:))) })
+final class CopyTests: XCTestCase {
+    private func start(_ script: String) throws -> (process: Process, copy: Copy) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", script + "; echo ready; while :; do /bin/sleep 0.1; done"]
+        process.standardOutput = output
+        try process.run()
+        addTeardownBlock { kill(process.processIdentifier, SIGKILL) }
+        XCTAssertEqual(output.fileHandleForReading.readData(ofLength: 5), Data("ready".utf8))
+        return (process, try XCTUnwrap(Copy(pid: process.processIdentifier)))
     }
 
-    func testTheCopyOpenedLastStays() {
-        XCTAssertEqual(older(1, [(1, 10)]), [])
-        XCTAssertEqual(older(1, [(1, 20), (2, 10), (3, 30)]), [2])
-        XCTAssertEqual(older(1, [(1, 20), (2, nil)]), [2])
-        XCTAssertEqual(older(1, [(2, 10)]), [2], "macOS does not list this one yet")
-    }
-
-    func testExactlyOneIsLeftHoweverTheyStart() {
-        for copies in [[(1, 10), (2, 10), (3, 10)], [(1, nil), (2, nil)], [(5, 10), (4, 11), (6, nil)]] as [[(Int32, Double?)]] {
-            let quit = Set(copies.flatMap { older($0.0, copies) })
-            XCTAssertEqual(quit.count, copies.count - 1)
+    func testTheCopyStartedLastStays() {
+        let first = Copy(pid: 900, started: 1), second = Copy(pid: 50, started: 2), third = Copy(pid: 60, started: 2)
+        XCTAssertEqual(first.toQuit(among: []), [])
+        XCTAssertEqual(first.toQuit(among: [first]), [], "macOS lists this copy too")
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        // Whatever they see of each other, in any order, exactly one stays.
+        let all = [first, second, third]
+        for copies in [all, all.reversed(), [second, third, first]] {
+            XCTAssertEqual(copies.filter { $0.toQuit(among: copies) != nil }, [third])
         }
+        XCTAssertEqual(third.toQuit(among: all), [first, second])
+    }
+
+    func testReadsWhenAProcessWasStarted() throws {
+        let first = try start(":").copy, second = try start(":").copy
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        XCTAssertTrue(first.isRunning)
+        XCTAssertFalse(Copy(pid: first.pid, started: first.started - 1).isRunning, "another process with the same number")
+        XCTAssertNil(Copy(pid: 1), "not of this person")
+    }
+
+    func testAsksFirstAndForcesOnlyWhatStays() throws {
+        let polite = try start(":").copy, stubborn = try start("trap '' TERM").copy
+        var forced: [Copy] = []
+        XCTAssertTrue(Copy.quit([polite, stubborn], patience: .milliseconds(500), ask: { kill($0.pid, SIGTERM) }, force: {
+            forced.append($0)
+            kill($0.pid, SIGKILL)
+        }))
+        XCTAssertEqual(forced, [stubborn])
+        XCTAssertFalse(polite.isRunning || stubborn.isRunning)
+        XCTAssertTrue(Copy.quit([], ask: { _ in XCTFail() }, force: { _ in XCTFail() }))
+    }
+
+    func testDoesNotWaitForever() throws {
+        let copy = try start(":").copy, begin = ContinuousClock.now
+        XCTAssertFalse(Copy.quit([copy], patience: .milliseconds(200), ask: { _ in }, force: { _ in }))
+        XCTAssertLessThan(ContinuousClock.now - begin, .seconds(4))
     }
 }
 
