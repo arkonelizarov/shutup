@@ -4,7 +4,19 @@
 # --release signs with Developer ID, has Apple notarize the app and writes build/Shutup.zip for any Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+root=$PWD
 mkdir -p build/Shutup.iconset build/tools
+
+# macOS remembers every copy of an app that it sees, and could then open one of these at login instead of the one in
+# Applications.
+forget_copies() {
+	find build/xcode.noindex build/release.noindex -name Shutup.app -type d -prune -print0 2>/dev/null | while IFS= read -r -d '' copy; do
+		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$root/$copy" >/dev/null 2>&1 || true
+	done || true
+}
+# Bash 3.2 would report success after an unset variable, so the script says itself that it got to its end.
+finished=
+trap 'code=$?; forget_copies; [[ $code != 0 || -n $finished ]] || code=1; exit $code' EXIT
 
 swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/Shutup/Logo.swift scripts/icon.swift
 build/tools/icon build/Shutup.iconset
@@ -32,8 +44,13 @@ if [[ ${1:-} == --release ]]; then
 	echo "Uploaded. Waiting for Apple's check…"
 	for _ in $(seq 1 60); do
 		if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath build/release.noindex/app >/dev/null 2>&1; then
-			ditto -c -k --keepParent build/release.noindex/app/Shutup.app build/Shutup.zip
+			# Without --norsrc the archive would hold "._" files, and the signature would break after a plain unzip.
+			ditto -c -k --norsrc --keepParent build/release.noindex/app/Shutup.app build/Shutup.zip
+			unzip -q build/Shutup.zip -d build/release.noindex/unzipped
+			codesign --verify --deep --strict build/release.noindex/unzipped/Shutup.app ||
+				{ rm build/Shutup.zip; echo "The signature does not survive unzip." >&2; exit 1; }
 			echo "Ready: build/Shutup.zip"
+			finished=1
 			exit 0
 		fi
 		sleep 20
@@ -47,11 +64,10 @@ signing=()
 xcodebuild build -quiet -project Shutup.xcodeproj -scheme Shutup -configuration Release \
 	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex ${signing[@]+"${signing[@]}"}
 app=build/xcode.noindex/Build/Products/Release/Shutup.app
-# Keep this working copy out of Spotlight and "Open With".
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/$app" || true
 echo "Built: $app"
 
 if [[ " $* " == *" --install "* ]]; then
 	ditto "$app" /Applications/Shutup.app
 	echo "Installed: /Applications/Shutup.app"
 fi
+finished=1

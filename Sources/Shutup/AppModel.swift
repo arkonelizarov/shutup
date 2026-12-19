@@ -44,10 +44,7 @@ final class AppModel: ObservableObject {
 
     /// `mayRestart` says whether an update would disturb nobody, `atLogin` whether the user has just logged in.
     func start(atLogin: Bool, mayRestart: @escaping @MainActor () -> Bool) {
-        if defaults.object(forKey: "autoLaunch") == nil {
-            // Only once. After that the user decides, here or in System Settings.
-            setAutoLaunch(true)
-        }
+        message = AutoLaunch.firstStart(defaults, MainApp(), app: "Shutup")
         readSystem()
         if defaults.bool(forKey: "isOn"), !isOn {
             // Not `setOn`: it would write down the open apps before the last ones are back.

@@ -69,6 +69,12 @@ final class ChosenAppTests: XCTestCase {
         XCTAssertEqual(ChosenApp.list(from: try JSONEncoder().encode(apps)), apps)
     }
 
+    /// What Shutup 0.1.0 wrote.
+    func testReadsTheListOfAnOlderVersion() {
+        let saved = Data(#"[{"id":"com.apple.mail","name":"Mail"}]"#.utf8)
+        XCTAssertEqual(ChosenApp.list(from: saved), [ChosenApp(id: "com.apple.mail", name: "Mail")])
+    }
+
     func testDamagedListIsEmpty() {
         XCTAssertEqual(ChosenApp.list(from: nil), [])
         XCTAssertEqual(ChosenApp.list(from: Data("shutup".utf8)), [])
@@ -191,6 +197,19 @@ private final class FakeItem: LoginItem {
 }
 
 final class AutoLaunchTests: XCTestCase {
+    func testTurnsOnOnlyAtTheVeryFirstStart() {
+        let store = FakeStore(), item = FakeItem(.off)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+        XCTAssertEqual(item.state, .on)
+        // Turned off by the user, in Shutup or in System Settings. A restart or an update leaves it so.
+        for state in [LoginItemState.off, .needsApproval] {
+            item.state = state
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+            XCTAssertEqual(item.state, state)
+        }
+        XCTAssertEqual(item.calls, 1)
+    }
+
     func testTurnsOnAndOff() {
         let item = FakeItem(.off)
         XCTAssertNil(AutoLaunch.set(true, item, app: "Shutup"))
