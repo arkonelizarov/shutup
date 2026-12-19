@@ -48,7 +48,7 @@ final class Updater {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shutup-update-" + UUID().uuidString)
         defer { Unpack.remove(folder) }
         do {
-            let release = try await latestRelease()
+            let release = try await Download.latest(of: repository, session: session)
             if current < release.version {
                 // Also when macOS runs a fresh download from a read-only place.
                 guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
@@ -75,12 +75,6 @@ final class Updater {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { self?.onNote(nil) }
         }
-    }
-
-    private func latestRelease() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try Release(json: try await Download.data(request, session: session, limit: 1_000_000))
     }
 
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version

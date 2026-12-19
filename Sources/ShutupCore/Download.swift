@@ -10,22 +10,42 @@ public enum Download {
         return settings
     }
 
-    public static func data(_ request: URLRequest, session: URLSession, limit: Int) async throws -> Data {
-        var request = request
+    private static func request(_ url: URL) -> URLRequest {
         // Otherwise an answer up to a minute old may come from the cache.
-        request.cachePolicy = .reloadIgnoringLocalCacheData
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpShouldHandleCookies = false
-        let (bytes, response) = try await session.bytes(for: request)
+        // Packed on the way, a file would have another size than announced.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        return request
+    }
+
+    /// Asks github.com and not api.github.com, which allows 60 questions an hour to everybody behind one address together.
+    public static func latest(of repository: String, session: URLSession) async throws -> Release {
+        var request = request(try Release.latest(of: repository))
+        request.httpMethod = "HEAD"
+        let (bytes, response) = try await session.bytes(for: request, delegate: Redirects { _ in false })
+        bytes.task.cancel()
+        guard let response = response as? HTTPURLResponse, response.statusCode == 302,
+              let location = response.value(forHTTPHeaderField: "Location") else { throw ShutupError("GitHub did not answer.") }
+        return try Release(location: location, repository: repository)
+    }
+
+    static func file(_ url: URL, session: URLSession) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request(url), delegate: Redirects { $0.scheme == "https" })
         // Leaving early, for any reason, also ends the download.
         defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ShutupError("GitHub did not answer.") }
-        return try await Data(bytes, limit: limit)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { throw ShutupError("GitHub did not answer.") }
+        guard let size = response.value(forHTTPHeaderField: "Content-Length").flatMap({ Int($0) }), (1...Release.maxSize).contains(size) else {
+            throw ShutupError("The download has a wrong size.")
+        }
+        let data = try await Data(bytes, limit: size)
+        guard data.count == size else { throw ShutupError("The download failed.") }
+        return data
     }
 
     /// Returns the app inside `folder`.
     public static func app(_ release: Release, session: URLSession, to folder: URL) async throws -> URL {
-        let zip = try await data(URLRequest(url: release.zip), session: session, limit: release.size)
-        guard zip.count == release.size else { throw ShutupError("The download failed.") }
+        let zip = try await file(release.zip, session: session)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Shutup.zip")
         try zip.write(to: file)
@@ -41,5 +61,17 @@ public enum Download {
             throw ShutupError("The download is not a Shutup app.")
         }
         return app
+    }
+}
+
+/// Decides whether to go where an answer sends us. If not, that answer is the last one.
+final class Redirects: NSObject, URLSessionTaskDelegate {
+    private let mayFollow: @Sendable (URL) -> Bool
+
+    init(_ mayFollow: @escaping @Sendable (URL) -> Bool) { self.mayFollow = mayFollow }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        request.url.map(mayFollow) == true ? request : nil
     }
 }

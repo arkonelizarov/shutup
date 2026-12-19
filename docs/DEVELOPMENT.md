@@ -46,7 +46,9 @@ damaged value counts as empty.
 | `lastApps` | The identifiers of the open apps, only while the switch is on |
 | `reopeningBefore` | What `ApplePersistence` was before, while Shutup blocks it |
 
-**Network.** `api.github.com` for the latest release, and the download from GitHub. Nothing else.
+**Network.** Only GitHub. Shutup asks `github.com/<owner>/<repository>/releases/latest` where it leads, reads the version from that address and
+does not go there. The download starts at `github.com` too, and GitHub sends it on to its file server. `api.github.com` is not used: without an
+account it answers 60 questions an hour for everybody behind one address together.
 
 **From start to end.** Shutup turns Auto-launch on at the very first start. If the switch is on, it makes sure that `ApplePersistence` is false.
 After a login it opens the last apps and hides what appears for two minutes. Only then does it write down the open apps again, so the old

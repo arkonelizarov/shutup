@@ -1,10 +1,11 @@
 import XCTest
 @testable import ShutupCore
 
-/// Answers instead of the network.
+/// Answers instead of the network. An address without an answer does not exist.
 private final class FakeGitHub: URLProtocol {
-    struct Answer { var status = 200; var body = Data(); var breaks: URLError.Code? }
-    nonisolated(unsafe) static var answer = Answer()
+    struct Answer { var status = 200; var headers: [String: String] = [:]; var body = Data(); var breaks: URLError.Code? }
+    nonisolated(unsafe) static var answers: [String: Answer] = [:]
+    nonisolated(unsafe) static var asked: [URLRequest] = []
 
     static var session: URLSession {
         let settings = Download.settings
@@ -12,13 +13,24 @@ private final class FakeGitHub: URLProtocol {
         return URLSession(configuration: settings)
     }
 
+    /// A file with the size that a server announces for it.
+    static func file(_ body: Data, size: Int? = nil) -> Answer { Answer(headers: ["Content-Length": String(size ?? body.count)], body: body) }
+    static func redirect(_ to: String, status: Int = 302) -> Answer { Answer(status: status, headers: ["Location": to]) }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        let answer = Self.answer
+        Self.asked.append(request)
+        let answer = Self.answers[request.url!.absoluteString] ?? Answer(status: 404)
         if answer.breaks == nil || !answer.body.isEmpty {
-            let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers)!
+            if (300..<400).contains(answer.status), let place = answer.headers["Location"], let url = URL(string: place, relativeTo: request.url) {
+                var next = request
+                next.url = url.absoluteURL
+                client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+                // What follows is only seen if nobody goes to the new address.
+            }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: answer.body)
         }
@@ -62,7 +74,11 @@ final class UpdateTests: XCTestCase {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    override func tearDown() { Unpack.remove(folder) }
+    override func tearDown() {
+        FakeGitHub.answers = [:]
+        FakeGitHub.asked = []
+        Unpack.remove(folder)
+    }
 
     /// A folder that looks like an app.
     @discardableResult
@@ -82,10 +98,6 @@ final class UpdateTests: XCTestCase {
         return try Data(contentsOf: zip)
     }
 
-    private func release(size: Int) throws -> Release {
-        try Release(json: Data(#"{"tag_name":"v9.0","assets":[{"name":"Shutup.zip","size":\#(size),"browser_download_url":"https://example.com/Shutup.zip"}]}"#.utf8))
-    }
-
     private func content(_ app: URL) -> String? { try? String(contentsOf: app.appending(path: "content"), encoding: .utf8) }
 
     private func fails<T>(_ what: String, _ action: () async throws -> T) async {
@@ -97,27 +109,72 @@ final class UpdateTests: XCTestCase {
 
     // MARK: - Download
 
+    private let latest = "https://github.com/a/b/releases/latest", tag = "https://github.com/a/b/releases/tag/v9.0.0"
+    private let zipped = "https://github.com/a/b/releases/download/v9.0.0/Shutup.zip", server = "https://files.example.com/1"
+
+    private func find() async throws -> Release { try await Download.latest(of: "a/b", session: FakeGitHub.session) }
+
+    private func download() async throws -> URL {
+        try await Download.app(Release(location: tag, repository: "a/b"), session: FakeGitHub.session, to: folder.appending(path: "update"))
+    }
+
+    func testFindsTheLatestReleaseWithoutGoingThere() async throws {
+        FakeGitHub.answers = [latest: FakeGitHub.redirect(tag), tag: .init()]
+        let release = try await find()
+        XCTAssertEqual(release.version, Version("9.0.0"))
+        XCTAssertEqual(release.zip.absoluteString, zipped)
+        XCTAssertEqual(FakeGitHub.asked.map { "\($0.httpMethod ?? "") \($0.url!.absoluteString)" }, ["HEAD " + latest])
+    }
+
+    func testRefusesAnyOtherAnswer() async {
+        for (what, answer) in [
+            ("No network", FakeGitHub.Answer(breaks: .notConnectedToInternet)),
+            ("A limit", .init(status: 403)),
+            ("A page", .init(status: 200, headers: ["Location": tag])),
+            ("Another kind of redirect", FakeGitHub.redirect(tag, status: 301)),
+            ("No address", .init(status: 302)),
+            ("Another repository", FakeGitHub.redirect("https://github.com/a/c/releases/tag/v9.0.0")),
+        ] {
+            FakeGitHub.answers = [latest: answer, tag: .init()]
+            await fails(what) { try await self.find() }
+        }
+    }
+
     func testDownloadsAndUnpacksTheApp() async throws {
         let zip = try pack(makeApp("source/Shutup.app"))
-        FakeGitHub.answer = .init(body: zip)
-        let app = try await Download.app(release(size: zip.count), session: FakeGitHub.session, to: folder.appending(path: "update"))
+        FakeGitHub.answers = [zipped: FakeGitHub.redirect(server), server: FakeGitHub.file(zip)]
+        let app = try await download()
         XCTAssertEqual(content(app), "new")
     }
 
     func testRefusesABrokenDownload() async throws {
-        let zip = try pack(makeApp("source/Shutup.app")), to = folder.appending(path: "update")
-        let size = zip.count
+        let zip = try pack(makeApp("source/Shutup.app")), size = zip.count, insecure = "http://files.example.com/1"
         for (what, answer) in [
             ("No network", FakeGitHub.Answer(breaks: .notConnectedToInternet)),
-            ("A lost connection", .init(body: zip.prefix(size / 2), breaks: .networkConnectionLost)),
-            ("A page that is not there", .init(status: 404, body: zip)),
-            ("Half a file", .init(body: zip.prefix(size / 2))),
-            ("Too much", .init(body: zip + [0])),
-            ("No zip", .init(body: Data(count: size))),
+            ("A lost connection", .init(headers: ["Content-Length": "\(size)"], body: zip.prefix(size / 2), breaks: .networkConnectionLost)),
+            ("A page that is not there", .init(status: 404, headers: ["Content-Length": "\(size)"], body: zip)),
+            ("An insecure address", FakeGitHub.redirect(insecure)),
+            ("No size", .init(body: zip)),
+            ("No number", .init(headers: ["Content-Length": "many"], body: zip)),
+            ("Size zero", FakeGitHub.file(zip, size: 0)),
+            ("A size below zero", FakeGitHub.file(zip, size: -1)),
+            ("A size above the limit", FakeGitHub.file(zip, size: Release.maxSize + 1)),
+            ("Fewer bytes", FakeGitHub.file(zip, size: size + 1)),
+            ("More bytes", FakeGitHub.file(zip + [0], size: size)),
+            ("No zip", FakeGitHub.file(Data(count: size))),
         ] {
-            FakeGitHub.answer = answer
-            await fails(what) { try await Download.app(self.release(size: size), session: FakeGitHub.session, to: to) }
+            FakeGitHub.answers = [zipped: answer, insecure: FakeGitHub.file(zip)]
+            await fails(what) { try await self.download() }
         }
+    }
+
+    func testLeavesADownloadOfAWrongSizeUnread() async {
+        // Unread, the lost connection is never noticed.
+        FakeGitHub.answers = [zipped: .init(headers: ["Content-Length": "\(Release.maxSize + 1)"], body: Data(count: 1000), breaks: .networkConnectionLost)]
+        do {
+            _ = try await download()
+            XCTFail("It must fail")
+        } catch { XCTAssertEqual((error as? ShutupError)?.localizedDescription, "The download has a wrong size.") }
     }
 
     func testTakesOnlyTheAppAlone() throws {
@@ -138,8 +195,18 @@ final class UpdateTests: XCTestCase {
     // MARK: - Unpack
 
     private func unpack(_ zip: URL, _ name: String, maxSize: Int = 3_000_000, timeout: Duration = .seconds(60)) async -> Unpack.Failure? {
-        do { try await Unpack.zip(zip, to: folder.appending(path: name), maxSize: maxSize, timeout: timeout) } catch { return error as? Unpack.Failure }
-        return nil
+        let ended = XCTestExpectation(description: name), to = folder.appending(path: name)
+        let work = Task.detached { () -> Unpack.Failure? in
+            defer { ended.fulfill() }
+            do { try await Unpack.zip(zip, to: to, maxSize: maxSize, timeout: timeout) } catch { return error as? Unpack.Failure }
+            return nil
+        }
+        // A limit of its own: if unpacking ever hangs again, the test must fail and not hang too.
+        guard await XCTWaiter().fulfillment(of: [ended], timeout: 30) == .completed else {
+            XCTFail("Unpacking hangs")
+            return nil
+        }
+        return await work.value
     }
 
     func testUnpacksOnlyWithinItsLimits() async throws {
@@ -222,10 +289,11 @@ final class UpdateTests: XCTestCase {
     func testAnyAnswerFromGitHubIsReadOrRefused() {
         let seed = UInt64.random(in: 0 ... .max)
         var dice = Dice(state: seed)
-        let good = Data(#"{"tag_name":"v0.2.0","assets":[{"name":"Shutup.zip","size":900000,"browser_download_url":"https://github.com/a/Shutup.zip"}]}"#.utf8)
         for _ in 0..<5000 {
-            guard let release = try? Release(json: dice.damage(good)) else { continue }
-            XCTAssertTrue((1...Release.maxSize).contains(release.size) && release.zip.scheme == "https" && (1...4).contains(release.version.parts.count), "Seed \(seed)")
+            let location = String(decoding: dice.damage(Data("https://github.com/a/b/releases/tag/v10.21.32".utf8)), as: UTF8.self)
+            guard let release = try? Release(location: location, repository: "a/b") else { continue }
+            XCTAssertEqual(location, "https://github.com/a/b/releases/tag/v\(release.version)", "Seed \(seed)")
+            XCTAssertEqual(release.zip.absoluteString, "https://github.com/a/b/releases/download/v\(release.version)/Shutup.zip", "Seed \(seed)")
         }
     }
 
@@ -285,8 +353,9 @@ final class UpdateTests: XCTestCase {
     }
 
     func testReplacesTheAppOrKeepsTheOldOne() throws {
-        let installed = try makeApp("Applications/Shutup.app", Data("old".utf8)), new = try makeApp("update/Shutup.app")
-        XCTAssertThrowsError(try Install.replace(installed, with: folder.appending(path: "nothing/Shutup.app")))
+        // Without ".app" in their names, or macOS would keep these made-up apps in mind.
+        let installed = try makeApp("Applications/Shutup", Data("old".utf8)), new = try makeApp("update/Shutup")
+        XCTAssertThrowsError(try Install.replace(installed, with: folder.appending(path: "nothing/Shutup")))
         XCTAssertEqual(content(installed), "old")
 
         let applications = installed.deletingLastPathComponent().path
@@ -297,6 +366,6 @@ final class UpdateTests: XCTestCase {
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications)
         try Install.replace(installed, with: new)
         XCTAssertEqual(content(installed), "new")
-        XCTAssertEqual(try files.contentsOfDirectory(atPath: applications), ["Shutup.app"])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: applications), ["Shutup"])
     }
 }

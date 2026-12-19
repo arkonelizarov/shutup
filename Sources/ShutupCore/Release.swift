@@ -11,24 +11,31 @@ extension Data {
     }
 }
 
-/// The newest release, as GitHub describes it.
+/// The newest release, read from where GitHub sends a visitor who asks for it.
 public struct Release: Equatable, Sendable {
     public let version: Version
     public let zip: URL
-    public let size: Int
     /// Shutup is about 1 MB. Anything far larger is not Shutup.
     public static let maxSize = 50_000_000
 
-    public init(json: Data) throws {
-        struct Asset: Decodable { let name: String; let size: Int; let browser_download_url: URL }
-        struct Body: Decodable { let tag_name: String; let assets: [Asset] }
-        let body = try JSONDecoder().decode(Body.self, from: json)
-        guard let version = Version(body.tag_name), let asset = body.assets.first(where: { $0.name == "Shutup.zip" }),
-              asset.browser_download_url.scheme == "https" else { throw ShutupError("The release has no Shutup.zip.") }
-        guard (1...Self.maxSize).contains(asset.size) else { throw ShutupError("The download has a wrong size.") }
+    private static func pages(of repository: String) -> String { "https://github.com/\(repository)/releases" }
+
+    /// The page that leads to the newest release.
+    public static func latest(of repository: String) throws -> URL {
+        guard let url = URL(string: pages(of: repository) + "/latest") else { throw ShutupError("The repository has a wrong name.") }
+        return url
+    }
+
+    /// Only the version is taken from `location`, and only if the rest is exactly as expected.
+    public init(location: String, repository: String) throws {
+        let start = Self.pages(of: repository) + "/tag/v", text = String(location.dropFirst(start.count))
+        // Written back, the version must be the same text: no "01", no "+1" and nothing after it.
+        guard location.hasPrefix(start), let version = Version(text), version.parts.count == 3, version.description == text,
+              let zip = URL(string: Self.pages(of: repository) + "/download/v\(version)/Shutup.zip") else {
+            throw ShutupError("GitHub named no release of Shutup.")
+        }
         self.version = version
-        zip = asset.browser_download_url
-        size = asset.size
+        self.zip = zip
     }
 
     /// Read from the disk every time. `Bundle` remembers its first answer for a path.

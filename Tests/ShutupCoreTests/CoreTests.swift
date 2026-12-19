@@ -286,24 +286,26 @@ final class SearchTests: XCTestCase {
 }
 
 final class ReleaseTests: XCTestCase {
-    private func release(tag: String = "v0.2.0", name: String = "Shutup.zip", size: Int = 900_000,
-                         url: String = "https://github.com/a/b/Shutup.zip") throws -> Release {
-        try Release(json: Data(#"{"tag_name":"\#(tag)","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)"}]}"#.utf8))
+    private let pages = "https://github.com/a/b/releases"
+
+    func testReadsTheVersionFromTheAddress() throws {
+        XCTAssertEqual(try Release.latest(of: "a/b").absoluteString, pages + "/latest")
+        let release = try Release(location: pages + "/tag/v0.2.10", repository: "a/b")
+        XCTAssertEqual(release.version, Version("0.2.10"))
+        XCTAssertEqual(release.zip.absoluteString, pages + "/download/v0.2.10/Shutup.zip")
     }
 
-    func testReadsARelease() throws {
-        let good = try release()
-        XCTAssertEqual(good.version, Version("0.2.0"))
-        XCTAssertEqual(good.size, 900_000)
-    }
-
-    func testRefusesWhatIsNotShutup() {
-        XCTAssertThrowsError(try release(tag: "latest"))
-        XCTAssertThrowsError(try release(name: "Other.zip"))
-        XCTAssertThrowsError(try release(url: "http://github.com/a/b/Shutup.zip"))
-        XCTAssertThrowsError(try release(size: 0))
-        XCTAssertThrowsError(try release(size: Release.maxSize + 1))
-        XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
+    func testRefusesAnyOtherAddress() {
+        for location in [
+            "https://github.com/x/b/releases/tag/v0.2.0", "https://github.com/a/x/releases/tag/v0.2.0", "https://github.com/a/bb/releases/tag/v0.2.0",
+            "http://github.com/a/b/releases/tag/v0.2.0", "https://example.com/a/b/releases/tag/v0.2.0", "https://github.com.example.com/a/b/releases/tag/v0.2.0",
+            "https://x@github.com/a/b/releases/tag/v0.2.0", "https://github.com:444/a/b/releases/tag/v0.2.0", "/a/b/releases/tag/v0.2.0", "", pages,
+            pages + "/tag/v0.2.0/", pages + "/tag/v0.2.0/more", pages + "/tag/v0.2.0?x", pages + "/tag/v0.2.0#x", pages + "/tag/v0.2.0\n", pages + "/tag/../tag/v0.2.0",
+            pages + "/tag/0.2.0", pages + "/tag/vv0.2.0", pages + "/tag/v", pages + "/tag/vlatest", pages + "/tag/v0.2", pages + "/tag/v0.2.0.1", pages + "/tag/v0.2.0-beta",
+            pages + "/tag/v00.2.0", pages + "/tag/v+0.2.0", pages + "/tag/v0.-2.0", pages + "/tag/v0..0", pages + "/tag/v0.2.99999999999999999999",
+        ] {
+            XCTAssertThrowsError(try Release(location: location, repository: "a/b"), location)
+        }
     }
 
     func testStopsReadingAnAnswerThatIsTooLong() async throws {
