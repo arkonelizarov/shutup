@@ -36,9 +36,8 @@ public enum Download {
 
     /// The app itself and nothing next to it. A link could lead to another app on this Mac.
     static func onlyApp(in folder: URL) throws -> URL {
-        let app = folder.appending(path: "Shutup.app")
         guard try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["Shutup.app"],
-              try FileManager.default.attributesOfItem(atPath: app.path)[.type] as? FileAttributeType == .typeDirectory else {
+              let app = Unpack.app(named: "Shutup.app", in: folder) else {
             throw ShutupError("The download is not a Shutup app.")
         }
         return app

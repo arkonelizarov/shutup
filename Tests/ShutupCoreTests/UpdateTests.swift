@@ -62,7 +62,7 @@ final class UpdateTests: XCTestCase {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    override func tearDown() { try? files.removeItem(at: folder) }
+    override func tearDown() { Unpack.remove(folder) }
 
     /// A folder that looks like an app.
     @discardableResult
@@ -160,6 +160,26 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
         failure = await unpack(pipe, "slow", timeout: .milliseconds(200))
         XCTAssertEqual(failure, .tooSlow)
+    }
+
+    func testRefusesAndRemovesALockedFolder() async throws {
+        let inner = folder.appending(path: "inner"), locked = inner.appending(path: "locked"), zip = folder.appending(path: "locked.zip")
+        try files.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data(count: 100_000).write(to: locked.appending(path: "large"))
+        try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: locked.path)
+        let pack = Process()
+        pack.executableURL = URL(filePath: "/usr/bin/zip")
+        pack.currentDirectoryURL = inner
+        // Named one by one, because the folder cannot be listed.
+        pack.arguments = ["-q", zip.path, "locked", "locked/large"]
+        try pack.run()
+        pack.waitUntilExit()
+        // Nobody can see how large it is, so it must not pass as small.
+        let failure = await unpack(zip, "out", maxSize: 1000), out = folder.appending(path: "out")
+        XCTAssertEqual(failure, .damaged)
+        XCTAssertTrue(files.fileExists(atPath: out.path))
+        Unpack.remove(out)
+        XCTAssertFalse(files.fileExists(atPath: out.path))
     }
 
     /// Waiting for a stopped unpacker once hung now and then, and no update came any more until Shutup was started again.

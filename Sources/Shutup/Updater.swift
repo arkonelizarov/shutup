@@ -46,7 +46,7 @@ final class Updater {
         clearing?.cancel()
         onNote("Checking…")
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shutup-update-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { Unpack.remove(folder) }
         do {
             let release = try await latestRelease()
             if current < release.version {
@@ -109,7 +109,7 @@ final class Updater {
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
         // Quitting skips the usual cleanup.
-        try? FileManager.default.removeItem(at: folder)
+        Unpack.remove(folder)
         NSApp.terminate(nil)
     }
 }
