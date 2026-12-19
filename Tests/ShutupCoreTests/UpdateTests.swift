@@ -92,7 +92,7 @@ final class UpdateTests: XCTestCase {
     private func pack(_ app: URL, keepParent: Bool = true) throws -> Data {
         let zip = folder.appending(path: UUID().uuidString + ".zip"), ditto = Process()
         ditto.executableURL = URL(filePath: "/usr/bin/ditto")
-        ditto.arguments = ["-c", "-k", "--norsrc"] + (keepParent ? ["--keepParent"] : []) + [app.path, zip.path]
+        ditto.arguments = ["-c", "-k", "--norsrc", "--noextattr"] + (keepParent ? ["--keepParent"] : []) + [app.path, zip.path]
         try ditto.run()
         ditto.waitUntilExit()
         return try Data(contentsOf: zip)
@@ -229,18 +229,65 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(failure, .tooSlow)
     }
 
+    private func run(_ tool: String, _ arguments: String..., in place: URL? = nil) throws {
+        let process = Process()
+        process.executableURL = URL(filePath: tool)
+        process.arguments = arguments
+        process.currentDirectoryURL = place
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, tool)
+    }
+
+    func testCountsHiddenDataAndIgnoresRulesOfTheArchive() async throws {
+        let inner = folder.appending(path: "inner"), kept = inner.appending(path: "kept"), file = inner.appending(path: "file")
+        let zip = folder.appending(path: "hidden.zip"), small = folder.appending(path: "small"), out = folder.appending(path: "out")
+        defer { try? run("/bin/chmod", "-R", "-N", folder.path) }
+        try files.createDirectory(at: kept, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        try Data("x".utf8).write(to: kept.appending(path: "file"))
+        try Data(count: 3_000_000).write(to: file.appending(path: "..namedfork/rsrc"))
+        try run("/bin/chmod", "+a", "everyone deny delete,delete_child,writesecurity", kept.path)
+        try run("/usr/bin/ditto", "-c", "-k", "--rsrc", "--acl", "--sequesterRsrc", inner.path, zip.path)
+        var failure = await unpack(zip, "small", maxSize: 1_000_000)
+        XCTAssertEqual(failure, .tooLarge)
+        Unpack.remove(small)
+        XCTAssertFalse(files.fileExists(atPath: small.path))
+        // Without the limit in the way, the rules must not survive either.
+        failure = await unpack(zip, "out", maxSize: 10_000_000)
+        XCTAssertNil(failure)
+        XCTAssertTrue(files.fileExists(atPath: out.appending(path: "kept/file").path))
+        Unpack.remove(out)
+        XCTAssertFalse(files.fileExists(atPath: out.path))
+    }
+
+    /// `FileManager` does not tell about files with such names.
+    func testCountsAndRemovesWhatMacOSDoesNotShow() async throws {
+        let inner = folder.appending(path: "inner"), locked = inner.appending(path: "._locked"), out = folder.appending(path: "out")
+        try files.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data(count: 3_000_000).write(to: inner.appending(path: "._large"))
+        try Data("x".utf8).write(to: locked.appending(path: "file"))
+        let large = folder.appending(path: "large.zip"), closed = folder.appending(path: "closed.zip")
+        try run("/usr/bin/zip", "-q", large.path, "._large", in: inner)
+        var failure = await unpack(large, "small", maxSize: 1_000_000)
+        XCTAssertEqual(failure, .tooLarge)
+        failure = await unpack(large, "exact", maxSize: 3_000_000)
+        XCTAssertNil(failure)
+        try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: locked.path)
+        try run("/usr/bin/zip", "-q", closed.path, "._locked", "._locked/file", in: inner)
+        failure = await unpack(closed, "out", maxSize: 3_000_000)
+        XCTAssertEqual(failure, .damaged)
+        Unpack.remove(out)
+        XCTAssertFalse(files.fileExists(atPath: out.path))
+    }
+
     func testRefusesAndRemovesALockedFolder() async throws {
         let inner = folder.appending(path: "inner"), locked = inner.appending(path: "locked"), zip = folder.appending(path: "locked.zip")
         try files.createDirectory(at: locked, withIntermediateDirectories: true)
         try Data(count: 100_000).write(to: locked.appending(path: "large"))
         try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: locked.path)
-        let pack = Process()
-        pack.executableURL = URL(filePath: "/usr/bin/zip")
-        pack.currentDirectoryURL = inner
         // Named one by one, because the folder cannot be listed.
-        pack.arguments = ["-q", zip.path, "locked", "locked/large"]
-        try pack.run()
-        pack.waitUntilExit()
+        try run("/usr/bin/zip", "-q", zip.path, "locked", "locked/large", in: inner)
         // Nobody can see how large it is, so it must not pass as small.
         let failure = await unpack(zip, "out", maxSize: 1000), out = folder.appending(path: "out")
         XCTAssertEqual(failure, .damaged)
