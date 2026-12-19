@@ -5,7 +5,8 @@ import SwiftUI
 @MainActor
 final class ShutupApp: NSObject, NSApplicationDelegate {
     private static let shared = ShutupApp()
-    private let model = AppModel()
+    /// Made only once the older copies have ended, because it reads the settings.
+    private lazy var model = AppModel()
     private let motion = LogoMotion()
     private lazy var window = MenuWindow(title: "Shutup") { [model] in PanelView(model: model) }
     private var watching: Set<AnyCancellable> = []
