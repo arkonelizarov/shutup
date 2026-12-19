@@ -1,5 +1,5 @@
 #!/bin/bash
-# Draws the window off screen with made-up data: screenshot.sh OUTPUT.png [off] [empty] [dark] [message] [kept] [damaged] [image] [move] [list]
+# Draws the window off screen with made-up data: screenshot.sh OUTPUT.png [off] [empty] [dark] [message] [kept] [damaged] [image] [move] [row] [chosen] [list]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools=build/screenshot.noindex

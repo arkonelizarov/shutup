@@ -50,6 +50,14 @@ if [[ ${1:-} == --release ]]; then
 			unzip -q build/Shutup.zip -d build/release.noindex/unzipped
 			codesign --verify --deep --strict build/release.noindex/unzipped/Shutup.app ||
 				{ rm build/Shutup.zip; echo "The signature does not survive unzip." >&2; exit 1; }
+			# Without these a crash report of this build cannot be read. Every build has its own folder, so none is ever replaced.
+			uuid() { xcrun dwarfdump --uuid "$1" | cut -d " " -f 2; }
+			binary=$(uuid build/release.noindex/app/Shutup.app/Contents/MacOS/Shutup)
+			[[ -n $binary && $(uuid "$archive/dSYMs/Shutup.app.dSYM") == "$binary" ]] ||
+				{ rm build/Shutup.zip; echo "The symbols do not belong to this build." >&2; exit 1; }
+			number=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" build/release.noindex/app/Shutup.app/Contents/Info.plist)
+			mkdir -p "symbols/$number/$binary"
+			ditto "$archive/dSYMs/Shutup.app.dSYM" "symbols/$number/$binary/Shutup.app.dSYM"
 			echo "Ready: build/Shutup.zip"
 			# The image itself is not signed: that needs a Developer ID certificate on this Mac. The app inside is.
 			scripts/dmg/dmg.sh build/release.noindex/app/Shutup.app build/Shutup.dmg

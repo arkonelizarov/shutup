@@ -30,7 +30,7 @@ Want to see some apps right away? Add them as exceptions, and they open as usual
 
 1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.dmg), open it and drag Shutup to Applications. Then open Shutup.
 2. Turn on the switch.
-3. Click **+** to add exceptions, if you want any. Right-click one to delete it.
+3. Click **+** to add exceptions, if you want any. To delete one, point at it and click the cross.
 
 Shutup needs a Mac with Apple silicon and macOS 14 or later. Keep Auto-launch on: Shutup can only work if it starts with
 your Mac.

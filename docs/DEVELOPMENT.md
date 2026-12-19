@@ -7,7 +7,7 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/build.sh` | Builds the app. Add `--install` to copy it to Applications, `--unsigned` to build without an Apple account. |
 | `scripts/build.sh --test` | Runs the tests. They use made-up settings and open no apps. |
 | `scripts/screenshot.sh OUTPUT.png` | Draws the window off screen. |
-| `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.dmg`, which people download, and `build/Shutup.zip`, which updates use. Both hold the same app, and a release needs both. |
+| `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.dmg`, which people download, and `build/Shutup.zip`, which updates use. Both hold the same app, and a release needs both. Keep `symbols/<build number>`: only with it can a crash report be read. |
 
 ## Architecture
 
@@ -101,5 +101,6 @@ only leads through the steps: `Release`, `Download` and `Install` in the core do
   when its window is closed or has not been touched for five minutes, but never during the two minutes after login. `Reopen`
   then makes sure that the new copy runs.
 - **Copies.** `scripts/build.sh` makes macOS forget the copies that it builds. Otherwise one of them could open at login.
-- **The window** opens when a person opens Shutup, but not at login or after an update. The file dialog closes it, so it opens
-  again afterwards, also after Cancel.
+- **The window** opens when a person opens Shutup, but not at login or after an update. If the icon is hidden, it
+  opens in the top right corner of the main screen. The file dialog closes it, so it opens again afterwards, also after
+  Cancel.

@@ -8,6 +8,7 @@ import ShutupCore
     @Published var autoLaunch = true
     @Published var autoUpdate = true
     @Published var updateNote: String?
+    @Published var selected = CommandLine.arguments.contains("chosen") ? "com.apple.iCal" : nil
     @Published var message: String?
     @Published var choices: [AppInfo]?
     @Published var exceptions = AppModel.sample.apps ? [

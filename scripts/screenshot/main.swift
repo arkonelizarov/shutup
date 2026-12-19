@@ -20,7 +20,8 @@ MainActor.assumeIsolated {
     NSApp.setActivationPolicy(.accessory)
     NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("dark") ? .darkAqua : .aqua)
     AppModel.sample = (!CommandLine.arguments.contains("off"), !CommandLine.arguments.contains("empty"))
-    let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: CommandLine.arguments.contains("move") ? .update : nil).environment(\.controlActiveState, .key))
+    let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: CommandLine.arguments.contains("move") ? .update : nil,
+                                                     hoveredApp: CommandLine.arguments.contains("row") ? "com.apple.iCal" : nil).environment(\.controlActiveState, .key))
     view.frame = NSRect(origin: .zero, size: view.fittingSize)
     let window = KeyWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.contentView = view

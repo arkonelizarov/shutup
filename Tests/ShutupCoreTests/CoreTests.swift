@@ -213,6 +213,79 @@ final class PlaceTests: XCTestCase {
     }
 }
 
+final class WindowPlaceTests: XCTestCase {
+    private let size = CGSize(width: 290, height: 200)
+    private let main = WindowPlace.Screen(frame: CGRect(x: 0, y: 0, width: 1500, height: 1000), visible: CGRect(x: 0, y: 80, width: 1500, height: 880))
+    /// To the left of the main screen and lower.
+    private let second = WindowPlace.Screen(frame: CGRect(x: -1000, y: -300, width: 1000, height: 800), visible: CGRect(x: -1000, y: -300, width: 1000, height: 770))
+
+    private func frame(_ icon: CGRect?, height: Double = 200) -> CGRect? {
+        WindowPlace.frame(CGSize(width: 290, height: height), under: icon, on: [main, second])
+    }
+
+    func testHangsUnderTheMiddleOfTheIcon() {
+        XCTAssertEqual(frame(CGRect(x: 800, y: 965, width: 30, height: 30)), CGRect(x: 670, y: 759, width: 290, height: 200))
+        XCTAssertEqual(frame(CGRect(x: -500, y: 472, width: 30, height: 26)), CGRect(x: -630, y: 266, width: 290, height: 200))
+        // At the edges it moves inside.
+        XCTAssertEqual(frame(CGRect(x: 1465, y: 965, width: 30, height: 30))?.maxX, 1492)
+        XCTAssertEqual(frame(CGRect(x: 5, y: 965, width: 30, height: 30))?.minX, 8)
+    }
+
+    func testOpensInTheCornerOfTheMainScreenWithoutAnIcon() {
+        let corner = CGRect(x: 1202, y: 754, width: 290, height: 200)
+        XCTAssertEqual(frame(nil), corner)
+        // Above the screen, beside it, and in the bottom corner, where macOS makes a new one.
+        for hidden in [CGRect(x: 800, y: 1010, width: 30, height: 30), CGRect(x: 1600, y: 965, width: 30, height: 30), CGRect(x: 0, y: 0, width: 30, height: 24)] {
+            XCTAssertNil(WindowPlace.screen(of: hidden, in: [main, second]))
+            XCTAssertEqual(frame(hidden), corner)
+        }
+        XCTAssertNil(WindowPlace.frame(size, under: nil, on: []))
+    }
+
+    func testStaysInsideTheScreenAndKeepsItsTopEdge() {
+        for icon in [nil, CGRect(x: 800, y: 965, width: 30, height: 30), CGRect(x: 1490, y: 970, width: 10, height: 24)] {
+            for height in [100.0, 450, 860] {
+                let place = frame(icon, height: height)
+                XCTAssertTrue(main.visible.contains(place ?? .infinite))
+                XCTAssertEqual(place?.maxY, frame(icon)?.maxY)
+            }
+        }
+        XCTAssertEqual(frame(nil, height: 875)?.minY, 80, "Not under the Dock")
+    }
+}
+
+final class AnnouncementsTests: XCTestCase {
+    func testSaysEveryMessageOnce() {
+        var announcements = Announcements()
+        XCTAssertNil(announcements.next(nil))
+        XCTAssertEqual(announcements.next("a"), "a")
+        XCTAssertNil(announcements.next("a"))
+        XCTAssertEqual(announcements.next("b"), "b")
+        XCTAssertNil(announcements.next(nil))
+        XCTAssertEqual(announcements.next("b"), "b", "It was gone, so it is new")
+    }
+}
+
+final class SelectionTests: XCTestCase {
+    func testMovesWithinTheList() {
+        let ids = ["a", "b", "c"]
+        for step in [1, -1] { XCTAssertEqual(Selection.move(nil, by: step, in: ids), "a") }
+        XCTAssertEqual(Selection.move("a", by: 1, in: ids), "b")
+        XCTAssertEqual(Selection.move("c", by: 1, in: ids), "c")
+        XCTAssertEqual(Selection.move("b", by: -1, in: ids), "a")
+        XCTAssertEqual(Selection.move("a", by: -1, in: ids), "a")
+        XCTAssertEqual(Selection.move("gone", by: 1, in: ids), "a")
+        XCTAssertNil(Selection.move("a", by: 1, in: []))
+    }
+
+    func testChoosesTheNextRowAfterDeleting() {
+        XCTAssertEqual(Selection.afterDeleting("a", in: ["a", "b", "c"]), "b")
+        XCTAssertEqual(Selection.afterDeleting("c", in: ["a", "b", "c"]), "b")
+        XCTAssertNil(Selection.afterDeleting("a", in: ["a"]))
+        XCTAssertNil(Selection.afterDeleting("x", in: ["a"]))
+    }
+}
+
 final class CopyTests: XCTestCase {
     private func start(_ script: String) throws -> (process: Process, copy: Copy) {
         let process = Process(), output = Pipe()

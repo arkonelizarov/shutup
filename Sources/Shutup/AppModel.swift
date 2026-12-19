@@ -9,6 +9,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isOn = false
     /// These open as usual.
     @Published private(set) var exceptions: [ChosenApp]
+    /// The exception chosen with the arrow keys.
+    @Published var selected: String?
     @Published var message: String?
     /// The apps to choose from, while the list is open.
     @Published private(set) var choices: [AppInfo]?
@@ -94,6 +96,7 @@ final class AppModel: ObservableObject {
     /// Shows every app that is not chosen yet, the open ones first.
     func openList() {
         message = nil
+        selected = nil
         choices = []
         Task {
             let installed = await Task.detached { AppList.installed() }.value
@@ -131,7 +134,23 @@ final class AppModel: ObservableObject {
         add(app)
     }
 
-    func remove(_ app: ChosenApp) { save(exceptions.filter { $0.id != app.id }) }
+    func remove(_ app: ChosenApp) {
+        if selected == app.id { selected = Selection.afterDeleting(app.id, in: exceptions.map(\.id)) }
+        save(exceptions.filter { $0.id != app.id })
+    }
+
+    /// False if there is nothing to choose from.
+    func select(_ step: Int) -> Bool {
+        guard choices == nil, !exceptions.isEmpty else { return false }
+        selected = Selection.move(selected, by: step, in: exceptions.map(\.id))
+        return true
+    }
+
+    func deleteSelected() -> Bool {
+        guard choices == nil, let app = exceptions.first(where: { $0.id == selected }) else { return false }
+        remove(app)
+        return true
+    }
 
     private func save(_ new: [ChosenApp]) {
         exceptions = new
