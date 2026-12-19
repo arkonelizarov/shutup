@@ -12,6 +12,14 @@ public enum LoginItemState: Sendable {
 }
 
 public enum AutoLaunch {
+    /// Turns it on at the very first start, and never again: after that the user decides, here or in System Settings.
+    /// Returns what to tell the user, or nil.
+    public static func firstStart(_ store: any SettingsStore, _ item: some LoginItem, app: String) -> String? {
+        guard store.object(forKey: "autoLaunch") == nil else { return nil }
+        store.set(true, forKey: "autoLaunch")
+        return set(true, item, app: app)
+    }
+
     /// Returns what to tell the user when macOS refuses, or nil.
     public static func set(_ on: Bool, _ item: some LoginItem, app: String) -> String? {
         var hasFailed = false

@@ -9,6 +9,63 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/screenshot.sh OUTPUT.png` | Draws the window off screen. |
 | `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.zip`. |
 
+## Architecture
+
+Shutup is one app in the menu bar, with the person's own rights. It has no helper and no libraries of others.
+
+```mermaid
+flowchart LR
+    Login["macOS at login"] -- starts --> App["Shutup.app<br>the person's own rights"]
+    App -- "opens and hides" --> Apps["The person's apps"]
+    App -- "ApplePersistence" --> Setting["Setting of macOS"]
+    App <-- "switches, exceptions, open apps" --> Store["Shutup's settings"]
+    App -- "new releases" --> GitHub
+```
+
+**Parts.** The window knows `AppModel`, `AppModel` knows the core, and the core knows neither.
+
+| Part | What it does |
+| --- | --- |
+| `ShutupApp`, `MenuWindow`, `PanelView` | The icon, the window and what is in it |
+| `AppModel` | The switches, the exceptions and the messages |
+| `OpenApps`, `QuietStart` | Write down the open apps; open and hide them after login |
+| `Updater` | Looks for a new version and installs it |
+| `Sources/ShutupCore` | Everything that can be decided and tested without a window or the real Mac |
+
+**Process.** macOS starts Shutup at login, or a person does. Nothing starts it again if it ends: apps stay as they are, and macOS still
+opens none after the next restart. After an update, a short `/bin/sh` script waits for the old copy to end and opens the new one.
+
+**Data.** All of it is in `~/Library/Preferences/co.superdone.shutup.plist`, written by macOS (`UserDefaults`) and read only by Shutup. A missing or
+damaged value counts as empty.
+
+| Key | What it is |
+| --- | --- |
+| `isOn`, `autoUpdate` | The switches |
+| `autoLaunch` | That Auto-launch was set once. Its real state is always asked from macOS |
+| `exceptions` | JSON, a list of `id` and `name` |
+| `lastApps` | The identifiers of the open apps, only while the switch is on |
+| `reopeningBefore` | What `ApplePersistence` was before, while Shutup blocks it |
+
+**Network.** `api.github.com` for the latest release, and the download from GitHub. Nothing else.
+
+**From start to end.** Shutup turns Auto-launch on at the very first start. If the switch is on, it makes sure that `ApplePersistence` is false.
+After a login it opens the last apps and hides what appears for two minutes. Only then does it write down the open apps again, so the old
+list survives if the power fails in between. A minute after the start, and then every hour, it looks for an update. Quitting changes no setting.
+
+**Where data from others is checked.**
+
+| From | Checked in |
+| --- | --- |
+| GitHub's answer | `Release.swift` |
+| The download | `Download.swift` and `Unpack.swift`, then `Signature.swift` and the version, twice |
+
+**Decisions that are hard to undo.**
+
+- `ApplePersistence`, although Apple does not document it: the login window opens the apps by itself, and nothing else was found that
+  stops it. The setting covers all apps, so the earlier value is saved first.
+- Shutup opens the apps itself: macOS would open them with their windows.
+- Hiding through `NSRunningApplication`, not Accessibility: a window may flash, but Shutup needs no permission.
+
 ## How it works
 
 - **macOS.** The login window writes down the open apps all the time and opens them after login, also with "Reopen windows
@@ -23,6 +80,8 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 - **Exceptions** are opened as usual and never hidden.
 - **Unsaved documents.** With `ApplePersistence` false, AppKit still asks about an unsaved, untitled document when an app quits,
   and brings its autosaved copy back after the app was killed. Tried with a small `NSDocument` app on macOS 27.0.
-- **Updates** are downloaded at once, in ten minutes at most, and replace the app when its window is closed or has not been
-  touched for five minutes, but never during the two minutes after login. `Reopen` then makes sure that the new copy runs.
+- **Updates** are downloaded at once, in ten minutes at most, and unpacked within 50 MB and one minute. They replace the app
+  when its window is closed or has not been touched for five minutes, but never during the two minutes after login. `Reopen`
+  then makes sure that the new copy runs.
+- **Copies.** `scripts/build.sh` makes macOS forget the copies that it builds. Otherwise one of them could open at login.
 - **The window** opens when a person opens Shutup, but not at login or after an update.

@@ -12,13 +12,7 @@ final class Updater {
     private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
-    /// Keeps no cache or cookies on the Mac.
-    private let session = {
-        let settings = URLSessionConfiguration.ephemeral
-        // Ten minutes for a whole answer, so a slow download cannot keep an update waiting for days.
-        settings.timeoutIntervalForResource = 600
-        return URLSession(configuration: settings)
-    }()
+    private let session = URLSession(configuration: Download.settings)
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
@@ -52,7 +46,7 @@ final class Updater {
         clearing?.cancel()
         onNote("Checking…")
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shutup-update-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { Unpack.remove(folder) }
         do {
             let release = try await latestRelease()
             if current < release.version {
@@ -62,21 +56,11 @@ final class Updater {
                     return
                 }
                 onNote("Updating to \(release.version)…")
-                let app = try await download(release, to: folder)
+                let app = try await Download.app(release, session: session, to: folder)
                 try await verify(app, version: release.version)
-                // Not while someone uses the window, and not if auto-update was turned off meanwhile.
-                while isEnabled() {
-                    if mayRestart() {
-                        // Once more, because the wait may have been long.
-                        try await verify(app, version: release.version)
-                        // That took a moment too, and someone may have opened the window or turned auto-update off.
-                        if isEnabled(), mayRestart() {
-                            try install(app)
-                            break
-                        }
-                    }
-                    try await Task.sleep(for: .seconds(1))
-                }
+                try await Install.whenAllowed(isEnabled: isEnabled, mayRestart: mayRestart,
+                                              verify: { try await self.verify(app, version: release.version) },
+                                              install: { try self.install(app, from: folder) })
                 onNote(nil)
                 return
             }
@@ -96,42 +80,11 @@ final class Updater {
     private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try Release(json: try await fetch(request, limit: 1_000_000))
-    }
-
-    nonisolated private func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
-        var request = request
-        // Otherwise an answer up to a minute old may come from the cache.
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.httpShouldHandleCookies = false
-        let (bytes, response) = try await session.bytes(for: request)
-        // Leaving early, for any reason, also ends the download.
-        defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ShutupError("GitHub did not answer.") }
-        return try await Data(bytes, limit: limit)
-    }
-
-    /// Off the main thread, like `verify`: both take a while.
-    nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let zip = try await fetch(URLRequest(url: release.zip), limit: release.size)
-        guard zip.count == release.size else { throw ShutupError("The download failed.") }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: "Shutup.zip")
-        try zip.write(to: file)
-        let unzip = Process()
-        unzip.executableURL = URL(filePath: "/usr/bin/ditto")
-        unzip.arguments = ["-x", "-k", file.path, folder.path]
-        try unzip.run()
-        unzip.waitUntilExit()
-        let app = folder.appending(path: "Shutup.app")
-        guard unzip.terminationStatus == 0, FileManager.default.fileExists(atPath: app.path) else {
-            throw ShutupError("The download is not a Shutup app.")
-        }
-        return app
+        return try Release(json: try await Download.data(request, session: session, limit: 1_000_000))
     }
 
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
-    /// the release promised.
+    /// the release promised. Off the main thread, because it takes a while.
     nonisolated private func verify(_ app: URL, version: Version) async throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
@@ -148,15 +101,15 @@ final class Updater {
     }
 
     /// Swaps the app in place and opens the new copy quietly, once this one is gone.
-    private func install(_ app: URL) throws {
+    private func install(_ app: URL, from folder: URL) throws {
         let installed = Bundle.main.bundleURL
-        _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
+        try Install.replace(installed, with: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
         // Quitting skips the usual cleanup.
-        try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
+        Unpack.remove(folder)
         NSApp.terminate(nil)
     }
 }
