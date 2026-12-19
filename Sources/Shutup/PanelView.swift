@@ -7,6 +7,8 @@ struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
     @State var hovered: FooterItem?
+    /// The exception under the pointer.
+    @State var hoveredApp: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -23,7 +25,12 @@ struct PanelView: View {
         if model.exceptions.isEmpty {
             Text("All apps start hidden. Add exceptions with +.").font(.callout).foregroundStyle(.secondary).frame(height: 18)
         } else if model.exceptions.count > 8 {
-            ScrollView { rows }.frame(height: 300)
+            ScrollViewReader { scroll in
+                ScrollView { rows.padding(.horizontal, 8) }
+                    .frame(height: 300)
+                    .padding(.horizontal, -8)
+                    .onChange(of: model.selected) { if let id = model.selected { scroll.scrollTo(id) } }
+            }
         } else {
             rows
         }
@@ -46,30 +53,44 @@ struct PanelView: View {
         .frame(height: 19)
     }
 
+    /// While the switch is off, the rows are paler but still work, so their text stays easy to read.
     private var rows: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Open as usual").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text("Open as usual").font(.caption).foregroundStyle(.primary.opacity(0.68)).accessibilityAddTraits(.isHeader)
             ForEach(model.exceptions) { app in
                 HStack(spacing: 8) {
                     Image(nsImage: AppList.icon(app.id)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
-                    Text(app.name).lineLimit(1)
+                        .opacity(model.isOn ? 1 : 0.45)
+                    Text(app.name).lineLimit(1).foregroundStyle(.primary.opacity(model.isOn ? 1 : 0.68))
                     Spacer(minLength: 0)
+                    // Always has its place, so nothing moves when it appears.
+                    SymbolButton(name: "xmark") { model.remove(app) }
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                        .opacity(hoveredApp == app.id || model.selected == app.id ? 1 : 0)
                 }
                 .padding(.vertical, 5)
+                .padding(.horizontal, 8)
+                .background(.primary.opacity(model.selected == app.id ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
+                .onHover { hoveredApp = $0 ? app.id : (hoveredApp == app.id ? nil : hoveredApp) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(app.name)
+                .accessibilityAddTraits(model.selected == app.id ? .isSelected : [])
                 .contextMenu { Button("Delete", role: .destructive) { model.remove(app) } }
                 .accessibilityAction(named: "Delete") { model.remove(app) }
+                // Into the margin of the window, so that the cross has enough room to click.
+                .padding(.horizontal, -8)
             }
         }
-        .opacity(model.isOn ? 1 : 0.45)
     }
 
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Button { model.openList() } label: { Image(systemName: "plus") }
-                .buttonStyle(.borderless)
+            SymbolButton(name: "plus") { model.openList() }
                 .foregroundStyle(.primary)
                 .onHover { hover(.add, $0) }
                 .accessibilityLabel("Add an exception")
@@ -108,7 +129,9 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                .fixedSize()
+                // The longest one needs two lines beside the icons.
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
@@ -132,6 +155,18 @@ struct PanelView: View {
 
     private func hover(_ icon: FooterItem, _ inside: Bool) {
         if inside { hovered = icon } else if hovered == icon { hovered = nil }
+    }
+}
+
+/// A small symbol with at least 28 by 28 points to click. It takes no more room than the symbol itself.
+private struct SymbolButton: View {
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: name).padding(10).contentShape(Rectangle()) }
+            .buttonStyle(.borderless)
+            .padding(-10)
     }
 }
 
@@ -162,8 +197,7 @@ private struct AppPicker: View {
 
     @ViewBuilder private func content(_ scroll: ScrollViewProxy) -> some View {
         HStack(spacing: 8) {
-            Button { model.closeList() } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.borderless)
+            SymbolButton(name: "chevron.left") { model.closeList() }
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityLabel("Back")
             SearchField(text: $text, move: { move($0, scroll) }, submit: { if let next { model.add(next) } }, cancel: { model.closeList() })
@@ -177,8 +211,12 @@ private struct AppPicker: View {
         .frame(height: 300)
         .padding(.horizontal, -8)
         .overlay { if found.isEmpty, !apps.isEmpty { Text("No such app").font(.callout).foregroundStyle(.secondary) } }
-        Button("Not in the list? Choose a file…") { model.chooseApp() }
+        Button { model.chooseApp() } label: {
+            // Higher than the text to click, but it takes no more room.
+            Text("Not in the list? Choose a file…").padding(.vertical, 7).contentShape(Rectangle())
+        }
             .buttonStyle(.borderless)
+            .padding(.vertical, -7)
             .font(.caption)
             .foregroundStyle(.secondary)
     }

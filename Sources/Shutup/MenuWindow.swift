@@ -10,8 +10,12 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let content: () -> AnyView
     private var sizing: NSKeyValueObservation?
+    /// Where the icon was when the window opened. The window stays there, also if the icon moves or goes.
+    private var anchor: NSRect?
     /// Escape was pressed. Returns whether there was something to cancel; otherwise the window closes.
     var onEscape: () -> Bool = { false }
+    /// A key without Command, Option or Control, while no text is edited. Returns whether it was used.
+    var onKey: (NSEvent) -> Bool = { _ in false }
     var onOpen: () -> Void = {}
     var onClose: () -> Void = {}
 
@@ -33,6 +37,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         panel.onEscape = { [weak self] in
             if let self, !onEscape() { close() }
         }
+        panel.onKey = { [weak self] in self?.onKey($0) ?? false }
     }
 
     func show(_ image: NSImage, label: String) {
@@ -43,15 +48,23 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     var isOpen: Bool { panel.isVisible }
 
     /// Whether an update may replace the app now.
-    var mayRestart: Bool {
-        Idle.mayRestart(isWindowOpen: isOpen, untouched: ProcessInfo.processInfo.systemUptime - panel.lastUsed, isAsking: NSApp.modalWindow != nil)
+    func mayRestart(isQuietStart: Bool) -> Bool {
+        Idle.mayRestart(isWindowOpen: isOpen, untouched: ProcessInfo.processInfo.systemUptime - panel.lastUsed, isAsking: NSApp.modalWindow != nil,
+                        isQuietStart: isQuietStart)
     }
+
+    private var icon: NSRect? { item.isVisible ? item.button?.window?.frame : nil }
+    private var screens: [WindowPlace.Screen] { NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) } }
+
+    /// People and macOS can hide the icon.
+    var isIconVisible: Bool { WindowPlace.screen(of: icon, in: screens) != nil }
 
     @objc private func toggle() { isOpen ? close() : open() }
 
     func open() {
-        guard !isOpen, item.button?.window != nil else { return }
+        guard !isOpen else { return }
         onOpen()
+        anchor = icon
         // A new view every time, so nothing is left over from the last time.
         let controller = NSHostingController(rootView: content().clipShape(Self.shape)
             .overlay(Self.shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)))
@@ -90,20 +103,19 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         hide()
     }
 
-    private static let shape = RoundedRectangle(cornerRadius: 14)
+    private static let shape = RoundedRectangle(cornerRadius: 12)
 
-    /// Under the icon and inside the screen. The top edge stays where it is when the height changes.
+    /// The top edge stays where it is when the height changes.
     private func place(_ size: NSSize) {
-        guard let icon = item.button?.window, size.width > 0, size.height > 0 else { return }
-        let screen = (icon.screen ?? .main)?.visibleFrame ?? icon.frame
-        let x = max(min(icon.frame.minX, screen.maxX - size.width - 8), screen.minX + 8)
-        panel.setFrame(NSRect(x: x, y: icon.frame.minY - 4 - size.height, width: size.width, height: size.height), display: true)
+        guard size.width > 0, size.height > 0, let frame = WindowPlace.frame(size, under: anchor, on: screens) else { return }
+        panel.setFrame(frame, display: true)
         panel.invalidateShadow()
     }
 
     /// Takes the keyboard without making the app the one in front.
     private final class Panel: NSPanel {
         var onEscape: () -> Void = {}
+        var onKey: (NSEvent) -> Bool = { _ in false }
         /// When the window last got a click, a key or a move of the pointer.
         var lastUsed = 0.0
 
@@ -114,7 +126,10 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         override func sendEvent(_ event: NSEvent) {
             if Self.uses.contains(event.type) { lastUsed = ProcessInfo.processInfo.systemUptime }
             // A text field gets Escape first.
-            if event.type == .keyDown, event.keyCode == UInt16(kVK_Escape), !(firstResponder is NSText) { return onEscape() }
+            if event.type == .keyDown, !(firstResponder is NSText) {
+                if event.keyCode == UInt16(kVK_Escape) { return onEscape() }
+                if event.modifierFlags.isDisjoint(with: [.command, .option, .control]), onKey(event) { return }
+            }
             super.sendEvent(event)
         }
     }

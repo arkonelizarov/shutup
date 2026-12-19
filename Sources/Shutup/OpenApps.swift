@@ -24,18 +24,20 @@ final class OpenApps {
                 if !Task.isCancelled { apps?.save() }
             }
         }
-        save()
+        last.start(open)
     }
 
+    /// The list itself is deleted by `Choice`.
     func stop() {
         later?.cancel()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers = []
-        last.forget()
     }
 
     /// The ones with an icon in the Dock. Finder is always there.
-    private func save() { last.save(Set(NSWorkspace.shared.runningApplications.compactMap(\.idInDock))) }
+    private var open: Set<String> { Set(NSWorkspace.shared.runningApplications.compactMap(\.idInDock)) }
+
+    private func save() { last.save(open) }
 
     private func observe(_ name: Notification.Name, _ action: @escaping @MainActor (OpenApps) -> Void) {
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
