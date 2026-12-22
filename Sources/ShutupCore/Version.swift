@@ -24,3 +24,22 @@ public struct Version: Comparable, CustomStringConvertible, Sendable {
 
     public static func == (a: Version, b: Version) -> Bool { !(a < b) && !(b < a) }
 }
+
+/// A version with its build number, written as Apple does: "1.0.2 (12)".
+/// Every release adds one to the build number, so it only ever grows.
+public struct Build: Equatable, CustomStringConvertible, Sendable {
+    public let version: Version
+    public let number: Int
+
+    public init?(version: String, number: String) {
+        guard let version = Version(version), !number.isEmpty, number.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(number), number > 0 else { return nil }
+        self.version = version
+        self.number = number
+    }
+
+    public var description: String { "\(version) (\(number))" }
+
+    /// Both must be larger, so that an old build cannot pass for a new one.
+    public func isNewer(than other: Build) -> Bool { other.version < version && other.number < number }
+}

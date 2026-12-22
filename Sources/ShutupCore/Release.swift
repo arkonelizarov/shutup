@@ -44,13 +44,27 @@ public struct Release: Equatable, Sendable {
         return installed < version
     }
 
-    /// Whether the downloaded app is the version that was promised.
-    public func isInside(_ app: URL) -> Bool { Self.version(of: app) == version }
+    /// Whether the downloaded app is the version that was promised, and both its version and its build number
+    /// are larger than those of the app on the disk.
+    public func mayReplace(_ installed: URL, with app: URL) -> Bool {
+        guard let new = Self.build(of: app), let old = Self.build(of: installed) else { return false }
+        return new.version == version && new.isNewer(than: old)
+    }
 
     /// Read from the disk every time. `Bundle` remembers its first answer for a path.
     public static func version(of app: URL) -> Version? {
-        guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
-        return (info["CFBundleShortVersionString"] as? String).flatMap(Version.init)
+        (info(of: app)?["CFBundleShortVersionString"] as? String).flatMap(Version.init)
+    }
+
+    /// The version with its build number, also read from the disk every time.
+    public static func build(of app: URL) -> Build? {
+        guard let info = info(of: app), let version = info["CFBundleShortVersionString"] as? String,
+              let number = info["CFBundleVersion"] as? String else { return nil }
+        return Build(version: version, number: number)
+    }
+
+    private static func info(of app: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 }
