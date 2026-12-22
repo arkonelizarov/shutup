@@ -9,6 +9,11 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/screenshot.sh OUTPUT.png` | Draws the window off screen. |
 | `scripts/build.sh --release` | Signs, notarizes and writes `build/Shutup.dmg`, which people download, and `build/Shutup.zip`, which updates use. Both hold the same app, and a release needs both. Keep `symbols/<build number>`: only with it can a crash report be read. |
 
+**Versions.** A version is written with its build number in brackets, as Apple does: `1.0.0 (4)`. That is how the app shows it and how a
+release is named on GitHub, `Shutup 1.0.0 (4)`. The tag and the files have no brackets: `v1.0.0`, `Shutup.dmg`, `Shutup.zip`. The build number
+(`CURRENT_PROJECT_VERSION` in `project.yml`) is the release's place among all releases on GitHub: every release adds exactly 1, and the number
+never starts again.
+
 ## Architecture
 
 Shutup is one app in the menu bar, with the person's own rights. It has no helper and no libraries of others.
@@ -53,8 +58,8 @@ Mac the switch and the exceptions come along, and Shutup makes its setting of ma
 | `reopeningBefore` | What `ApplePersistence` was before, while Shutup blocks it |
 
 **Network.** Only GitHub. Shutup asks `github.com/<owner>/<repository>/releases/latest` where it leads, reads the version from that address and
-does not go there. The download starts at `github.com` too, and GitHub sends it on to its file server. `api.github.com` is not used: without an
-account it answers 60 questions an hour for everybody behind one address together.
+does not go there. An update is installed only if both its version and its build number are larger than those of the installed copy.
+The download starts at `github.com` too, and GitHub sends it on to its file server. `api.github.com` is not used: without an account it answers 60 questions an hour for everybody behind one address together.
 
 **Temporary files.** An update is downloaded and unpacked in `Shutup-update-…` in the person's own temporary folder. The folder is removed after the
 update and after every failure.

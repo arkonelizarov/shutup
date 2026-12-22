@@ -86,7 +86,12 @@ struct PanelView: View {
         }
     }
 
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    /// Written as Apple does: "1.0.2 (12)", the build number in brackets.
+    private var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "", number = info["CFBundleVersion"] as? String ?? ""
+        return Build(version: short, number: number)?.description ?? short
+    }
 
     private var footer: some View {
         HStack(spacing: 14) {

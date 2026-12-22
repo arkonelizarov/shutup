@@ -64,7 +64,7 @@ final class Updater {
                 onNote(nil)
                 return
             }
-            onNote("Up to date · \(Release.version(of: installed) ?? release.version)")
+            onNote("Up to date · \(Release.build(of: installed)?.description ?? release.version.description)")
         } catch {
             // Tried again at the next check; nothing the user must do.
             NSLog("Shutup update failed: %@", error.localizedDescription)
@@ -91,7 +91,7 @@ final class Updater {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw ShutupError("The download is not signed by Shutup's developer.")
         }
-        guard release.isInside(app) else { throw ShutupError("The download is not the expected version.") }
+        guard release.mayReplace(installed, with: app) else { throw ShutupError("The download is not a newer build than this copy.") }
     }
 
     /// Swaps the app in place and opens the new copy quietly, once this one is gone.

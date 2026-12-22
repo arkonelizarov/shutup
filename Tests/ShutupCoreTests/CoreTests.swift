@@ -672,26 +672,54 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testReadsTheVersionFromTheDiskEveryTime() throws {
-        let app = FileManager.default.temporaryDirectory.appending(path: "ShutupTests-\(UUID().uuidString).app")
-        defer { try? FileManager.default.removeItem(at: app) }
-        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        let app = Self.app(), copy = Self.app()
+        defer { for url in [app, copy] { try? FileManager.default.removeItem(at: url) } }
         XCTAssertNil(Release.version(of: app))
-        for version in ["0.2.0", "0.1.0"] {
-            let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
-            try info.write(to: app.appending(path: "Contents/Info.plist"))
+        XCTAssertNil(Release.build(of: app))
+        for (version, number) in [("0.2.0", "5"), ("0.1.0", "3")] {
+            try Self.write(version, number, to: app)
             XCTAssertEqual(Release.version(of: app), Version(version))
+            XCTAssertEqual(Release.build(of: app)?.description, "\(version) (\(number))")
         }
-        // The app on the disk now is 0.1.0.
+        // The app on the disk now is 0.1.0 (3).
         func release(_ version: String) throws -> Release { try Release(location: pages + "/tag/v" + version, repository: "a/b") }
         XCTAssertTrue(try release("0.1.1").isNewer(than: app))
         XCTAssertFalse(try release("0.1.0").isNewer(than: app))
         XCTAssertFalse(try release("0.0.9").isNewer(than: app))
-        XCTAssertTrue(try release("0.1.0").isInside(app))
-        XCTAssertFalse(try release("0.1.1").isInside(app))
-        XCTAssertFalse(try release("0.0.9").isInside(app))
         let nothing = app.appending(path: "nothing")
         XCTAssertThrowsError(try release("0.1.1").isNewer(than: nothing))
-        XCTAssertFalse(try release("0.1.1").isInside(nothing))
+
+        // A download replaces it only when it is the promised version and both numbers are larger.
+        try Self.write("0.1.1", "4", to: copy)
+        XCTAssertTrue(try release("0.1.1").mayReplace(app, with: copy))
+        XCTAssertFalse(try release("0.1.2").mayReplace(app, with: copy))
+        XCTAssertFalse(try release("0.1.1").mayReplace(nothing, with: copy))
+        XCTAssertFalse(try release("0.1.1").mayReplace(app, with: nothing))
+        for (version, number) in [("0.1.1", "3"), ("0.1.1", "2"), ("0.1.0", "4"), ("0.1.1", ""), ("0.1.1", "4a"), ("0.1.1", "+4")] {
+            try Self.write(version, number, to: copy)
+            XCTAssertFalse(try release(version).mayReplace(app, with: copy), "\(version) (\(number))")
+        }
+    }
+
+    func testWritesTheBuildNumberInBrackets() {
+        XCTAssertEqual(Build(version: "1.0.2", number: "12")?.description, "1.0.2 (12)")
+        for number in ["", "0", "-1", "+1", "1.2", " 1", "١"] { XCTAssertNil(Build(version: "1.0.0", number: number), number) }
+        XCTAssertNil(Build(version: "1.x", number: "4"))
+        let installed = Build(version: "1.0.0", number: "4")!
+        XCTAssertTrue(Build(version: "1.0.1", number: "5")!.isNewer(than: installed))
+        XCTAssertFalse(Build(version: "1.0.1", number: "4")!.isNewer(than: installed))
+        XCTAssertFalse(Build(version: "1.0.0", number: "5")!.isNewer(than: installed))
+        XCTAssertFalse(Build(version: "0.9.0", number: "9")!.isNewer(than: installed))
+        XCTAssertFalse(installed.isNewer(than: installed))
+    }
+
+    private static func app() -> URL { FileManager.default.temporaryDirectory.appending(path: "ShutupTests-\(UUID().uuidString).app") }
+
+    private static func write(_ version: String, _ number: String, to app: URL) throws {
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version, "CFBundleVersion": number],
+                                                      format: .xml, options: 0)
+        try info.write(to: app.appending(path: "Contents/Info.plist"))
     }
 }
 
