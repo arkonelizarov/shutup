@@ -71,7 +71,7 @@ this setting. Install Shutup again and turn its switch off. If that does not hel
 No.
 
 **Does it work offline?**
-Yes. Shutup goes online only to ask GitHub for new versions. It has no ads and no tracking.
+Yes. Shutup goes online only to ask GitHub for new versions. It has no ads and no tracking. Every release passes its tests and a separate security review before it reaches you.
 
 ---
 
