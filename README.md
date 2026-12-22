@@ -8,7 +8,7 @@
 
 The apps you had open come back hidden. Their windows wait until you click.
 
-### [Download for Mac](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip)
+### [Download for Mac](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.dmg)
 
 <img src="docs/screenshot.png" width="420" alt="The Shutup window: Quiet after restart is on, and Mail, Calendar and Notes open as usual">
 
@@ -28,9 +28,9 @@ Want to see some apps right away? Add them as exceptions, and they open as usual
 
 ## Get started
 
-1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.zip), move it to Applications and open it.
+1. [Download Shutup](https://github.com/arkonelizarov/shutup/releases/latest/download/Shutup.dmg), open it and drag Shutup to Applications. Then open Shutup.
 2. Turn on the switch.
-3. Click **+** to add exceptions, if you want any. Right-click one to delete it.
+3. Click **+** to add exceptions, if you want any. To delete one, point at it and click the cross.
 
 Shutup needs a Mac with Apple silicon and macOS 14 or later. Keep Auto-launch on: Shutup can only work if it starts with
 your Mac.
@@ -60,7 +60,12 @@ Shutup never closes an app. macOS still asks about unsaved documents before a re
 Click it, and it stays open. If it starts slowly and hides once, click it again.
 
 **What happens when I quit Shutup?**
-macOS still opens nothing after a restart. Turn off the switch first if you want the old behaviour back.
+Until you log in again, nothing. With Auto-launch on, Shutup then starts and opens the apps that were open when you quit it.
+With Auto-launch off, no apps open after a restart. Turn off the switch first if you want the old behaviour back.
+
+**Why do no apps open after a restart, although Shutup is off or gone?**
+The setting of macOS that Shutup uses is still there. Perhaps Shutup was removed while its switch was on, or you or another app made
+this setting. Install Shutup again and turn its switch off. If that does not help, run `defaults delete -g ApplePersistence` in Terminal.
 
 **Does it need any permissions?**
 No.

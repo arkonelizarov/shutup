@@ -24,20 +24,27 @@ public struct Reopening {
 
     public var isBlocked: Bool { (setting.read() as? NSNumber)?.intValue == 0 }
 
+    /// Whether Shutup made this setting and knows what was there before. Damaged notes count as none.
+    public var isOurs: Bool { before != nil }
+
+    private var before: [Any]? { store.object(forKey: Self.saved) as? [Any] }
+
     /// False when macOS did not take the change.
     public func block() -> Bool {
         if isBlocked { return true }
         // Saved first, so that it can be put back even after a crash. An array, because nothing is a value too.
-        if store.object(forKey: Self.saved) == nil { store.set([setting.read()].compactMap { $0 }, forKey: Self.saved) }
+        if before == nil { store.set([setting.read()].compactMap { $0 }, forKey: Self.saved) }
         setting.write(false)
         return isBlocked
     }
 
-    /// Puts back what was there before. Does nothing to a block that someone else made.
+    /// Puts back what was there before. Does nothing to a block that someone else made. False when macOS still opens no apps.
     public func unblock() -> Bool {
-        guard let before = store.object(forKey: Self.saved) as? [Any] else { return !isBlocked }
-        setting.write(before.first)
-        guard !isBlocked else { return false }
+        if isBlocked {
+            guard let before else { return false }
+            setting.write(before.first)
+            guard !isBlocked else { return false }
+        }
         store.removeObject(forKey: Self.saved)
         return true
     }

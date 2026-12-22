@@ -1,5 +1,6 @@
 build/
 build.noindex/
+symbols/
 .DS_Store
 *.p8
 *.p12

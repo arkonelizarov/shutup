@@ -9,7 +9,7 @@ final class Updater {
     private let repository: String
     private let team: String
     private let bundleID = Bundle.main.bundleIdentifier ?? ""
-    private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
+    private let installed = Bundle.main.bundleURL
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
     private let session = URLSession(configuration: Download.settings)
@@ -48,23 +48,23 @@ final class Updater {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shutup-update-" + UUID().uuidString)
         defer { Unpack.remove(folder) }
         do {
-            let release = try await latestRelease()
-            if current < release.version {
+            let release = try await Download.latest(of: repository, session: session)
+            if try release.isNewer(than: installed) {
                 // Also when macOS runs a fresh download from a read-only place.
-                guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
+                guard FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
                     onNote("Move Shutup to Applications to update")
                     return
                 }
                 onNote("Updating to \(release.version)…")
                 let app = try await Download.app(release, session: session, to: folder)
-                try await verify(app, version: release.version)
+                try await verify(app, release)
                 try await Install.whenAllowed(isEnabled: isEnabled, mayRestart: mayRestart,
-                                              verify: { try await self.verify(app, version: release.version) },
+                                              verify: { try await self.verify(app, release) },
                                               install: { try self.install(app, from: folder) })
                 onNote(nil)
                 return
             }
-            onNote("Up to date · \(current)")
+            onNote("Up to date · \(Release.version(of: installed) ?? release.version)")
         } catch {
             // Tried again at the next check; nothing the user must do.
             NSLog("Shutup update failed: %@", error.localizedDescription)
@@ -77,15 +77,9 @@ final class Updater {
         }
     }
 
-    private func latestRelease() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try Release(json: try await Download.data(request, session: session, limit: 1_000_000))
-    }
-
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
     /// the release promised. Off the main thread, because it takes a while.
-    nonisolated private func verify(_ app: URL, version: Version) async throws {
+    nonisolated private func verify(_ app: URL, _ release: Release) async throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let text = Signature.requirement(identifier: bundleID, team: team)
@@ -97,12 +91,11 @@ final class Updater {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw ShutupError("The download is not signed by Shutup's developer.")
         }
-        guard Release.version(of: app) == version else { throw ShutupError("The download is not the expected version.") }
+        guard release.isInside(app) else { throw ShutupError("The download is not the expected version.") }
     }
 
     /// Swaps the app in place and opens the new copy quietly, once this one is gone.
     private func install(_ app: URL, from folder: URL) throws {
-        let installed = Bundle.main.bundleURL
         try Install.replace(installed, with: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")

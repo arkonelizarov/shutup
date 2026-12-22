@@ -63,21 +63,325 @@ final class ReopeningTests: XCTestCase {
     }
 }
 
+final class ChoiceTests: XCTestCase {
+    private func choice(_ setting: FakeSetting, _ store: FakeStore) -> Choice { Choice(reopening: Reopening(setting: setting, store: store), store: store) }
+
+    func testTurnsOnAndOff() {
+        let setting = FakeSetting(), store = FakeStore(), choice = choice(setting, store)
+        XCTAssertFalse(choice.isOn)
+        XCTAssertEqual(choice.set(true), .done)
+        XCTAssertTrue(choice.isOn)
+        XCTAssertEqual(setting.value as? Bool, false)
+        store.values["lastApps"] = ["a"]
+        XCTAssertEqual(choice.settle(), .done)
+        XCTAssertNotNil(store.values["lastApps"])
+        XCTAssertEqual(choice.set(false), .done)
+        XCTAssertFalse(choice.isOn)
+        XCTAssertNil(setting.value)
+        XCTAssertEqual(Array(store.values.keys), ["isOn"], "The list is gone, and so is the earlier setting")
+    }
+
+    /// The person had already told macOS to open nothing, or Shutup was removed with its settings while it was on.
+    func testIsOffUntilThePersonTurnsItOnWhateverMacOSDoes() {
+        let setting = FakeSetting(false), store = FakeStore(), choice = choice(setting, store)
+        XCTAssertEqual(choice.settle(), .kept)
+        XCTAssertFalse(choice.isOn)
+        XCTAssertEqual(choice.set(true), .done)
+        XCTAssertTrue(choice.isOn)
+        store.values["lastApps"] = ["a"]
+        XCTAssertEqual(choice.set(false), .kept)
+        XCTAssertFalse(choice.isOn, "It can always be turned off")
+        XCTAssertNil(store.values["lastApps"])
+        XCTAssertEqual(setting.value as? Bool, false, "Not Shutup's to change")
+    }
+
+    /// Tried from the disk image first, then moved to Applications. Both copies share their settings.
+    func testAnotherCopyPutsBackWhatTheFirstOneFound() {
+        for before in [nil, true] as [Bool?] {
+            let setting = FakeSetting(before), store = FakeStore()
+            XCTAssertEqual(choice(setting, store).set(true), .done)
+            let moved = choice(setting, store)
+            XCTAssertEqual(moved.settle(), .done)
+            XCTAssertTrue(moved.isOn)
+            XCTAssertEqual(moved.set(false), .done)
+            XCTAssertEqual(setting.value as? Bool, before)
+        }
+    }
+
+    func testCanBeTurnedOffWithDamagedSettings() {
+        for damaged in ["what", 5] as [Any] {
+            let setting = FakeSetting(false), store = FakeStore(["isOn": true, "reopeningBefore": damaged, "lastApps": ["a"]]), choice = choice(setting, store)
+            XCTAssertEqual(choice.settle(), .done)
+            XCTAssertTrue(choice.isOn)
+            XCTAssertEqual(choice.set(false), .kept)
+            XCTAssertFalse(choice.isOn)
+            XCTAssertNil(store.values["lastApps"])
+        }
+        let setting = FakeSetting(true), store = FakeStore(["isOn": "what", "reopeningBefore": "what"]), choice = choice(setting, store)
+        XCTAssertFalse(choice.isOn)
+        XCTAssertEqual(choice.set(true), .done)
+        XCTAssertEqual(choice.set(false), .done)
+        XCTAssertEqual(setting.value as? Bool, true, "A damaged note is replaced by a good one")
+    }
+
+    /// The app ended right after the choice was saved.
+    func testFinishesAChangeAfterACrash() {
+        let setting = FakeSetting(false), store = FakeStore(["isOn": false, "reopeningBefore": [true], "lastApps": ["a"]])
+        XCTAssertEqual(choice(setting, store).settle(), .done)
+        XCTAssertEqual(setting.value as? Bool, true)
+        XCTAssertEqual(Array(store.values.keys), ["isOn"])
+
+        let other = FakeSetting(), new = FakeStore(["isOn": true])
+        XCTAssertEqual(choice(other, new).settle(), .done)
+        XCTAssertEqual(other.value as? Bool, false)
+    }
+
+    func testStaysOffWhenMacOSRefusesToTurnOn() {
+        let setting = FakeSetting(), store = FakeStore(), choice = choice(setting, store)
+        setting.isLocked = true
+        XCTAssertEqual(choice.set(true), .refused)
+        XCTAssertFalse(choice.isOn)
+        XCTAssertEqual(Array(store.values.keys), ["isOn"])
+    }
+
+    func testIsOffEvenIfMacOSDoesNotTakeTheSettingBack() {
+        let setting = FakeSetting(), store = FakeStore(), choice = choice(setting, store)
+        XCTAssertEqual(choice.set(true), .done)
+        setting.isLocked = true
+        XCTAssertEqual(choice.set(false), .refused)
+        XCTAssertFalse(choice.isOn)
+        setting.isLocked = false
+        XCTAssertEqual(choice.settle(), .done, "Tried again later")
+        XCTAssertNil(setting.value)
+    }
+
+    /// Someone has changed the setting since, and theirs stays.
+    func testLeavesANewerSettingAlone() {
+        let setting = FakeSetting(), store = FakeStore(), choice = choice(setting, store)
+        XCTAssertEqual(choice.set(true), .done)
+        setting.value = true
+        XCTAssertEqual(choice.set(false), .done)
+        XCTAssertEqual(setting.value as? Bool, true)
+        XCTAssertNil(store.values["reopeningBefore"])
+    }
+}
+
+final class NoticeTests: XCTestCase {
+    func testAsksForAutoLaunchOnlyWhileItIsNeeded() {
+        let store = FakeStore()
+        XCTAssertEqual(Notice.next(isOn: true, autoLaunch: false, isPassing: false, store: store), Notice.needsLaunch)
+        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
+        XCTAssertNil(Notice.next(isOn: false, autoLaunch: false, isPassing: false, store: store))
+    }
+}
+
+final class PlaceTests: XCTestCase {
+    private func hdiutil(_ arguments: String...) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/hdiutil")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        guard finish(process) else { process.terminate(); return -1 }
+        return process.terminationStatus
+    }
+
+    func testKnowsADiskImage() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ShutupTests-\(UUID().uuidString).noindex")
+        let inside = folder.appending(path: "inside"), image = folder.appending(path: "Test.dmg"), mount = folder.appending(path: "mount")
+        for one in [inside.appending(path: "Shutup"), mount] { try FileManager.default.createDirectory(at: one, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertFalse(Place.isPassing(inside.appending(path: "Shutup")))
+        XCTAssertEqual(try hdiutil("create", "-srcfolder", inside.path, "-volname", "ShutupTest", image.path), 0)
+        XCTAssertEqual(try hdiutil("attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path), 0)
+        // Runs before the folder is removed.
+        defer { XCTAssertEqual(try? hdiutil("detach", mount.path, "-force"), 0) }
+        XCTAssertTrue(Place.isPassing(mount.appending(path: "Shutup")))
+        XCTAssertFalse(Place.isPassing(URL(filePath: "/Applications")))
+        XCTAssertFalse(Place.isPassing(URL(filePath: "/nowhere/Shutup.app")))
+    }
+
+    func testAsksToMoveBeforeAnythingElseButAProblem() {
+        for isOn in [false, true] {
+            for autoLaunch in [false, true] {
+                XCTAssertEqual(Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: true, store: FakeStore()), Notice.move)
+            }
+        }
+        let store = FakeStore([ChosenApp.untold: true])
+        XCTAssertEqual(Notice.next(isOn: true, autoLaunch: true, isPassing: true, store: store), Notice.damagedExceptions)
+    }
+}
+
+final class WindowPlaceTests: XCTestCase {
+    private let size = CGSize(width: 290, height: 200)
+    private let main = WindowPlace.Screen(frame: CGRect(x: 0, y: 0, width: 1500, height: 1000), visible: CGRect(x: 0, y: 80, width: 1500, height: 880))
+    /// To the left of the main screen and lower.
+    private let second = WindowPlace.Screen(frame: CGRect(x: -1000, y: -300, width: 1000, height: 800), visible: CGRect(x: -1000, y: -300, width: 1000, height: 770))
+
+    private func frame(_ icon: CGRect?, height: Double = 200) -> CGRect? {
+        WindowPlace.frame(CGSize(width: 290, height: height), under: icon, on: [main, second])
+    }
+
+    func testHangsUnderTheMiddleOfTheIcon() {
+        XCTAssertEqual(frame(CGRect(x: 800, y: 965, width: 30, height: 30)), CGRect(x: 670, y: 759, width: 290, height: 200))
+        XCTAssertEqual(frame(CGRect(x: -500, y: 472, width: 30, height: 26)), CGRect(x: -630, y: 266, width: 290, height: 200))
+        // At the edges it moves inside.
+        XCTAssertEqual(frame(CGRect(x: 1465, y: 965, width: 30, height: 30))?.maxX, 1492)
+        XCTAssertEqual(frame(CGRect(x: 5, y: 965, width: 30, height: 30))?.minX, 8)
+    }
+
+    func testOpensInTheCornerOfTheMainScreenWithoutAnIcon() {
+        let corner = CGRect(x: 1202, y: 754, width: 290, height: 200)
+        XCTAssertEqual(frame(nil), corner)
+        // Above the screen, beside it, and in the bottom corner, where macOS makes a new one.
+        for hidden in [CGRect(x: 800, y: 1010, width: 30, height: 30), CGRect(x: 1600, y: 965, width: 30, height: 30), CGRect(x: 0, y: 0, width: 30, height: 24)] {
+            XCTAssertNil(WindowPlace.screen(of: hidden, in: [main, second]))
+            XCTAssertEqual(frame(hidden), corner)
+        }
+        XCTAssertNil(WindowPlace.frame(size, under: nil, on: []))
+    }
+
+    func testStaysInsideTheScreenAndKeepsItsTopEdge() {
+        for icon in [nil, CGRect(x: 800, y: 965, width: 30, height: 30), CGRect(x: 1490, y: 970, width: 10, height: 24)] {
+            for height in [100.0, 450, 860] {
+                let place = frame(icon, height: height)
+                XCTAssertTrue(main.visible.contains(place ?? .infinite))
+                XCTAssertEqual(place?.maxY, frame(icon)?.maxY)
+            }
+        }
+        XCTAssertEqual(frame(nil, height: 875)?.minY, 80, "Not under the Dock")
+    }
+}
+
+final class AnnouncementsTests: XCTestCase {
+    func testSaysEveryMessageOnce() {
+        var announcements = Announcements()
+        XCTAssertNil(announcements.next(nil))
+        XCTAssertEqual(announcements.next("a"), "a")
+        XCTAssertNil(announcements.next("a"))
+        XCTAssertEqual(announcements.next("b"), "b")
+        XCTAssertNil(announcements.next(nil))
+        XCTAssertEqual(announcements.next("b"), "b", "It was gone, so it is new")
+    }
+}
+
+final class SelectionTests: XCTestCase {
+    func testMovesWithinTheList() {
+        let ids = ["a", "b", "c"]
+        for step in [1, -1] { XCTAssertEqual(Selection.move(nil, by: step, in: ids), "a") }
+        XCTAssertEqual(Selection.move("a", by: 1, in: ids), "b")
+        XCTAssertEqual(Selection.move("c", by: 1, in: ids), "c")
+        XCTAssertEqual(Selection.move("b", by: -1, in: ids), "a")
+        XCTAssertEqual(Selection.move("a", by: -1, in: ids), "a")
+        XCTAssertEqual(Selection.move("gone", by: 1, in: ids), "a")
+        XCTAssertNil(Selection.move("a", by: 1, in: []))
+    }
+
+    func testChoosesTheNextRowAfterDeleting() {
+        XCTAssertEqual(Selection.afterDeleting("a", in: ["a", "b", "c"]), "b")
+        XCTAssertEqual(Selection.afterDeleting("c", in: ["a", "b", "c"]), "b")
+        XCTAssertNil(Selection.afterDeleting("a", in: ["a"]))
+        XCTAssertNil(Selection.afterDeleting("x", in: ["a"]))
+    }
+}
+
+final class CopyTests: XCTestCase {
+    private func start(_ script: String) throws -> (process: Process, copy: Copy) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", script + "; echo ready; while :; do /bin/sleep 0.1; done"]
+        process.standardOutput = output
+        try process.run()
+        addTeardownBlock { kill(process.processIdentifier, SIGKILL) }
+        XCTAssertEqual(output.fileHandleForReading.readData(ofLength: 5), Data("ready".utf8))
+        return (process, try XCTUnwrap(Copy(pid: process.processIdentifier)))
+    }
+
+    func testTheCopyStartedLastStays() {
+        let first = Copy(pid: 900, started: 1), second = Copy(pid: 50, started: 2), third = Copy(pid: 60, started: 2)
+        XCTAssertEqual(first.toQuit(among: []), [])
+        XCTAssertEqual(first.toQuit(among: [first]), [], "macOS lists this copy too")
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        // Whatever they see of each other, in any order, exactly one stays.
+        let all = [first, second, third]
+        for copies in [all, all.reversed(), [second, third, first]] {
+            XCTAssertEqual(copies.filter { $0.toQuit(among: copies) != nil }, [third])
+        }
+        XCTAssertEqual(third.toQuit(among: all), [first, second])
+    }
+
+    func testReadsWhenAProcessWasStarted() throws {
+        let first = try start(":").copy, second = try start(":").copy
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        XCTAssertTrue(first.isRunning)
+        XCTAssertFalse(Copy(pid: first.pid, started: first.started - 1).isRunning, "another process with the same number")
+        XCTAssertNil(Copy(pid: 1), "not of this person")
+    }
+
+    func testAsksFirstAndForcesOnlyWhatStays() throws {
+        let polite = try start(":").copy, stubborn = try start("trap '' TERM").copy
+        var forced: [Copy] = []
+        XCTAssertTrue(Copy.quit([polite, stubborn], patience: .milliseconds(500), ask: { kill($0.pid, SIGTERM) }, force: {
+            forced.append($0)
+            kill($0.pid, SIGKILL)
+        }))
+        XCTAssertEqual(forced, [stubborn])
+        XCTAssertFalse(polite.isRunning || stubborn.isRunning)
+        XCTAssertTrue(Copy.quit([], ask: { _ in XCTFail() }, force: { _ in XCTFail() }))
+    }
+
+    func testDoesNotWaitForever() throws {
+        let copy = try start(":").copy, begin = ContinuousClock.now
+        XCTAssertFalse(Copy.quit([copy], patience: .milliseconds(200), ask: { _ in }, force: { _ in }))
+        XCTAssertLessThan(ContinuousClock.now - begin, .seconds(4))
+    }
+}
+
+final class VersionTests: XCTestCase {
+    func testKnowsWhichOneIsNewer() throws {
+        func version(_ text: String) throws -> Version { try XCTUnwrap(Version(text)) }
+        for (old, new) in [("0.1.0", "0.1.1"), ("0.9.0", "0.10.0"), ("0.9.9", "1.0.0"), ("1.0.0", "1.0.1"), ("1.9.9", "2.0.0"), ("1.0", "1.0.1")] {
+            XCTAssertTrue(try version(old) < version(new), "\(old) \(new)")
+            XCTAssertFalse(try version(new) < version(old), "\(new) \(old)")
+            XCTAssertNotEqual(try version(old), try version(new))
+        }
+        XCTAssertEqual(try version("1.0.0"), try version("1.0"))
+        XCTAssertFalse(try version("1.0.0") < version("1.0.0"))
+        for damaged in ["", "v", "1..0", "1.0.0-beta", "one", "-1.0.0", "1.0.0.0.0", "1.0.99999999999999999999"] { XCTAssertNil(Version(damaged), damaged) }
+    }
+}
+
 final class ChosenAppTests: XCTestCase {
     func testListSurvivesSaving() throws {
         let apps = [ChosenApp(id: "com.example.a", name: "A")]
-        XCTAssertEqual(ChosenApp.list(from: try JSONEncoder().encode(apps)), apps)
+        let store = FakeStore()
+        ChosenApp.save(apps, to: store)
+        XCTAssertEqual(ChosenApp.load(from: store), apps)
     }
 
     /// What Shutup 0.1.0 wrote.
     func testReadsTheListOfAnOlderVersion() {
         let saved = Data(#"[{"id":"com.apple.mail","name":"Mail"}]"#.utf8)
-        XCTAssertEqual(ChosenApp.list(from: saved), [ChosenApp(id: "com.apple.mail", name: "Mail")])
+        XCTAssertEqual(ChosenApp.load(from: FakeStore(["exceptions": saved])), [ChosenApp(id: "com.apple.mail", name: "Mail")])
     }
 
-    func testDamagedListIsEmpty() {
-        XCTAssertEqual(ChosenApp.list(from: nil), [])
-        XCTAssertEqual(ChosenApp.list(from: Data("shutup".utf8)), [])
+    func testPutsADamagedListAsideAndSaysSoOnce() {
+        let store = FakeStore()
+        XCTAssertEqual(ChosenApp.load(from: store), [])
+        XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
+        for (number, damaged) in [Data("shutup".utf8), 5].enumerated() {
+            store.set(damaged, forKey: "exceptions")
+            XCTAssertEqual(ChosenApp.load(from: store), [])
+            XCTAssertEqual(ChosenApp.load(from: store), [], "Not put aside twice")
+            ChosenApp.save([ChosenApp(id: "new", name: "New")], to: store)
+            XCTAssertEqual(store.values["damagedExceptions\(number + 1)"] as? NSObject, damaged as? NSObject)
+            XCTAssertEqual(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store), Notice.damagedExceptions)
+            XCTAssertNil(Notice.next(isOn: true, autoLaunch: true, isPassing: false, store: store))
+        }
+        XCTAssertEqual(store.values.count, 3)
     }
 }
 
@@ -93,6 +397,17 @@ final class LastAppsTests: XCTestCase {
         last.stay()
         last.save(["c"])
         XCTAssertEqual(last.ids, ["c"])
+    }
+
+    /// Turned off and on again after a shutdown that was cancelled.
+    func testStartsAgainAfterACancelledShutdown() {
+        let store = FakeStore()
+        var last = LastApps(store: store)
+        last.start(["a"])
+        last.leave()
+        last.forget()
+        last.start(["b"])
+        XCTAssertEqual(last.ids, ["b"])
     }
 
     func testForgetsWhenTurnedOff() {
@@ -179,11 +494,9 @@ final class HushTests: XCTestCase {
 
 private final class FakeStore: SettingsStore {
     var values: [String: Any]
-    /// A key that cannot be written.
-    var broken: String?
     init(_ values: [String: Any] = [:]) { self.values = values }
     func object(forKey key: String) -> Any? { values[key] }
-    func set(_ value: Any?, forKey key: String) { if key != broken { values[key] = value } }
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
     func removeObject(forKey key: String) { values[key] = nil }
 }
 
@@ -199,15 +512,40 @@ private final class FakeItem: LoginItem {
 final class AutoLaunchTests: XCTestCase {
     func testTurnsOnOnlyAtTheVeryFirstStart() {
         let store = FakeStore(), item = FakeItem(.off)
-        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
         XCTAssertEqual(item.state, .on)
         // Turned off by the user, in Shutup or in System Settings. A restart or an update leaves it so.
         for state in [LoginItemState.off, .needsApproval] {
             item.state = state
-            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup"))
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
             XCTAssertEqual(item.state, state)
         }
         XCTAssertEqual(item.calls, 1)
+    }
+
+    func testAStartFromADiskImageIsNotTheFirst() {
+        let store = FakeStore(), item = FakeItem(.off)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: true))
+        XCTAssertEqual(item.calls, 0)
+        XCTAssertTrue(store.values.isEmpty)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+        XCTAssertEqual(item.state, .on)
+    }
+
+    func testAChoiceMadeInTheDiskImageHoldsAfterTheMove() {
+        for (choices, expected) in [([false], LoginItemState.off), ([false, true], .on)] {
+            let store = FakeStore(), item = FakeItem(.off)
+            for on in choices { AutoLaunch.remember(on, in: store, isPassing: true) }
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+            XCTAssertEqual(item.state, expected)
+        }
+        // In Applications nothing is turned on a second time, also not after it was turned off in System Settings.
+        for on in [false, true] {
+            let store = FakeStore(), item = FakeItem(.off)
+            AutoLaunch.remember(on, in: store, isPassing: false)
+            XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+            XCTAssertEqual(item.calls, 0)
+        }
     }
 
     func testTurnsOnAndOff() {
@@ -218,6 +556,18 @@ final class AutoLaunchTests: XCTestCase {
         XCTAssertNil(AutoLaunch.set(false, item, app: "Shutup"))
         XCTAssertEqual(item.state, .off)
         XCTAssertNil(AutoLaunch.set(false, item, app: "Shutup"))
+        XCTAssertEqual(item.calls, 4, "Turned on anew the second time")
+    }
+
+    /// Turned on in the disk image, so the login item may still lead there.
+    func testMakesTheLoginItemAnewAfterTheMove() {
+        let store = FakeStore(), item = FakeItem(.on)
+        AutoLaunch.remember(true, in: store, isPassing: true)
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
+        XCTAssertEqual(item.state, .on)
+        XCTAssertEqual(item.calls, 2, "Off and on again")
+        // And only once.
+        XCTAssertNil(AutoLaunch.firstStart(store, item, app: "Shutup", isPassing: false))
         XCTAssertEqual(item.calls, 2)
     }
 
@@ -286,24 +636,26 @@ final class SearchTests: XCTestCase {
 }
 
 final class ReleaseTests: XCTestCase {
-    private func release(tag: String = "v0.2.0", name: String = "Shutup.zip", size: Int = 900_000,
-                         url: String = "https://github.com/a/b/Shutup.zip") throws -> Release {
-        try Release(json: Data(#"{"tag_name":"\#(tag)","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)"}]}"#.utf8))
+    private let pages = "https://github.com/a/b/releases"
+
+    func testReadsTheVersionFromTheAddress() throws {
+        XCTAssertEqual(try Release.latest(of: "a/b").absoluteString, pages + "/latest")
+        let release = try Release(location: pages + "/tag/v0.2.10", repository: "a/b")
+        XCTAssertEqual(release.version, Version("0.2.10"))
+        XCTAssertEqual(release.zip.absoluteString, pages + "/download/v0.2.10/Shutup.zip")
     }
 
-    func testReadsARelease() throws {
-        let good = try release()
-        XCTAssertEqual(good.version, Version("0.2.0"))
-        XCTAssertEqual(good.size, 900_000)
-    }
-
-    func testRefusesWhatIsNotShutup() {
-        XCTAssertThrowsError(try release(tag: "latest"))
-        XCTAssertThrowsError(try release(name: "Other.zip"))
-        XCTAssertThrowsError(try release(url: "http://github.com/a/b/Shutup.zip"))
-        XCTAssertThrowsError(try release(size: 0))
-        XCTAssertThrowsError(try release(size: Release.maxSize + 1))
-        XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
+    func testRefusesAnyOtherAddress() {
+        for location in [
+            "https://github.com/x/b/releases/tag/v0.2.0", "https://github.com/a/x/releases/tag/v0.2.0", "https://github.com/a/bb/releases/tag/v0.2.0",
+            "http://github.com/a/b/releases/tag/v0.2.0", "https://example.com/a/b/releases/tag/v0.2.0", "https://github.com.example.com/a/b/releases/tag/v0.2.0",
+            "https://x@github.com/a/b/releases/tag/v0.2.0", "https://github.com:444/a/b/releases/tag/v0.2.0", "/a/b/releases/tag/v0.2.0", "", pages,
+            pages + "/tag/v0.2.0/", pages + "/tag/v0.2.0/more", pages + "/tag/v0.2.0?x", pages + "/tag/v0.2.0#x", pages + "/tag/v0.2.0\n", pages + "/tag/../tag/v0.2.0",
+            pages + "/tag/0.2.0", pages + "/tag/vv0.2.0", pages + "/tag/v", pages + "/tag/vlatest", pages + "/tag/v0.2", pages + "/tag/v0.2.0.1", pages + "/tag/v0.2.0-beta",
+            pages + "/tag/v00.2.0", pages + "/tag/v+0.2.0", pages + "/tag/v0.-2.0", pages + "/tag/v0..0", pages + "/tag/v0.2.99999999999999999999",
+        ] {
+            XCTAssertThrowsError(try Release(location: location, repository: "a/b"), location)
+        }
     }
 
     func testStopsReadingAnAnswerThatIsTooLong() async throws {
@@ -329,19 +681,34 @@ final class ReleaseTests: XCTestCase {
             try info.write(to: app.appending(path: "Contents/Info.plist"))
             XCTAssertEqual(Release.version(of: app), Version(version))
         }
+        // The app on the disk now is 0.1.0.
+        func release(_ version: String) throws -> Release { try Release(location: pages + "/tag/v" + version, repository: "a/b") }
+        XCTAssertTrue(try release("0.1.1").isNewer(than: app))
+        XCTAssertFalse(try release("0.1.0").isNewer(than: app))
+        XCTAssertFalse(try release("0.0.9").isNewer(than: app))
+        XCTAssertTrue(try release("0.1.0").isInside(app))
+        XCTAssertFalse(try release("0.1.1").isInside(app))
+        XCTAssertFalse(try release("0.0.9").isInside(app))
+        let nothing = app.appending(path: "nothing")
+        XCTAssertThrowsError(try release("0.1.1").isNewer(than: nothing))
+        XCTAssertFalse(try release("0.1.1").isInside(nothing))
     }
 }
 
 final class IdleTests: XCTestCase {
     func testAnUpdateWaitsForTheWindow() {
-        XCTAssertTrue(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false))
-        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 299, isAsking: false))
-        XCTAssertTrue(Idle.mayRestart(isWindowOpen: true, untouched: 300, isAsking: false))
+        XCTAssertTrue(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false, isQuietStart: false))
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 299, isAsking: false, isQuietStart: false))
+        XCTAssertTrue(Idle.mayRestart(isWindowOpen: true, untouched: 300, isAsking: false, isQuietStart: false))
+    }
+
+    func testAnUpdateNeverInterruptsAQuietStart() {
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: false, untouched: 9999, isAsking: false, isQuietStart: true))
     }
 
     func testAnUpdateNeverInterruptsAQuestion() {
-        XCTAssertFalse(Idle.mayRestart(isWindowOpen: false, untouched: 9999, isAsking: true))
-        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 9999, isAsking: true))
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: false, untouched: 9999, isAsking: true, isQuietStart: false))
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 9999, isAsking: true, isQuietStart: false))
     }
 }
 
@@ -368,7 +735,7 @@ final class ReopenTests: XCTestCase {
         shell.arguments = ["-c", Reopen.script(open: "'\(open.path)'", isRunning: "test -e '\(running.path)'"),
                            "/My Apps/Shutup.app", String(ending.processIdentifier), "--quietly"]
         try shell.run()
-        shell.waitUntilExit()
+        XCTAssertTrue(finish(shell))
         XCTAssertFalse(ending.isRunning, "The old copy must be gone first")
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
         return (lines.count, String(lines[0]), shell.terminationStatus)
