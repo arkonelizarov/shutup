@@ -62,7 +62,7 @@ public final class ClaudeSettings {
             content["exceptions"] = .array(page.map { .string($0.name) })
             content["exceptions_total"] = .int(apps.count)
             content["has_more"] = .bool(offset + page.count < apps.count)
-            if isOn { words += apps.isEmpty ? " There are no exceptions." : " \(apps.count) exceptions open as usual." }
+            if isOn { words += apps.isEmpty ? " There are no exceptions." : (apps.count == 1 ? " 1 exception opens as usual." : " \(apps.count) exceptions open as usual.") }
         } else {
             words += " Shutup's list of exceptions could not be read; the Shutup window puts it aside and says so."
         }

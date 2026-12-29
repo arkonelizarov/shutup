@@ -65,7 +65,9 @@ final class ClaudeSettingsTests: XCTestCase {
         XCTAssertEqual(settings.status(limit: 2, offset: 2).content["exceptions"], .array([.string("Calendar")]))
         XCTAssertEqual(settings.status(limit: 2, offset: 2).content["has_more"], .bool(false))
         XCTAssertTrue(words(status).contains("start hidden"))
-        XCTAssertTrue(words(status).contains("3 exceptions"))
+        XCTAssertTrue(words(status).contains("3 exceptions open as usual"))
+        store.values["exceptions"] = list([mail])
+        XCTAssertTrue(words(settings.status(limit: 50, offset: 0)).contains(" 1 exception opens as usual."))
     }
 
     /// When macOS does not do what Shutup was told, the answer says so plainly.
