@@ -298,17 +298,49 @@ final class SharedTests: XCTestCase {
     }
 
     /// After an update the new copy is looked for. The programs that Claude starts run the same file with `--mcp`, and
-    /// must not be taken for it. Checked on command lines as text: nothing is started or copied.
+    /// must not be taken for it.
     func testTheProgramForClaudeIsNotTheApp() throws {
-        let app = try NSRegularExpression(pattern: "^(?:" + Reopen.app + ")$")
-        func isApp(_ line: String) -> Bool { app.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil }
-        let program = "/Applications/Shutup.app/Contents/MacOS/Shutup"
-        XCTAssertTrue(isApp(program))
-        XCTAssertTrue(isApp(program + " --quietly"))
-        XCTAssertFalse(isApp(program + " --mcp"))
-        XCTAssertFalse(isApp(program + " --quietly --mcp"))
-        XCTAssertFalse(isApp("/usr/bin/grep Shutup"))
-        XCTAssertFalse(isApp("/Applications/Shutup.app/Contents/MacOS/ShutupHelper"))
-        XCTAssertTrue(Reopen.isRunning.hasSuffix("-f -x '" + Reopen.app + "'"))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ShutupReopen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A short name of its own, so that a real Shutup on this Mac does not count.
+        let name = "ShutT\(Int.random(in: 1000...9999))", program = folder.appending(path: name)
+        // A small program of its own, never a copy of one of macOS's: macOS stops such copies, and may say they are damaged.
+        let source = folder.appending(path: "wait.c")
+        try "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".write(to: source, atomically: true, encoding: .utf8)
+        let build = Process()
+        build.executableURL = URL(filePath: "/usr/bin/xcrun")
+        build.arguments = ["clang", "-o", program.path, source.path]
+        try build.run()
+        build.waitUntilExit()
+        XCTAssertEqual(build.terminationStatus, 0, "the program was built")
+        func isRunning() throws -> Bool {
+            let shell = Process()
+            shell.executableURL = URL(filePath: "/bin/sh")
+            shell.arguments = ["-c", Reopen.isRunning(named: name)]
+            (shell.standardOutput, shell.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+            try shell.run()
+            shell.waitUntilExit()
+            return shell.terminationStatus == 0
+        }
+        func start(_ arguments: [String]) throws -> Process {
+            let process = Process()
+            process.executableURL = program
+            process.arguments = arguments
+            try process.run()
+            return process
+        }
+        XCTAssertFalse(try isRunning())
+        let claude = try start(["--mcp"])
+        defer { claude.terminate() }
+        usleep(200_000)
+        XCTAssertTrue(claude.isRunning, "the program still runs, so the check means something")
+        XCTAssertFalse(try isRunning(), "Claude's program is not the app")
+        let app = try start(["--quietly"])
+        defer { app.terminate() }
+        usleep(200_000)
+        XCTAssertTrue(try isRunning())
+        XCTAssertTrue(claude.isRunning && app.isRunning)
+        XCTAssertTrue(Reopen.isRunning.contains("-x Shutup |"))
     }
 }

@@ -7,6 +7,8 @@ struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
     @State var hovered: FooterItem?
+    /// The robot was just clicked: its tip waits until the pointer leaves and comes back, so it does not cover the strip.
+    @State var tipWaits = false
     /// The exception under the pointer.
     @State var hoveredApp: String?
 
@@ -121,7 +123,7 @@ struct PanelView: View {
             Spacer().frame(height: 16).overlay(alignment: hovered == .add ? .bottomLeading : .bottomTrailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
-                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { model.setClaudeAccess(!model.claudeAccess) }
+                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { tipWaits = true; model.setClaudeAccess(!model.claudeAccess) }
                     .accessibilityLabel("Claude access")
                     .accessibilityValue(model.claudeAccess ? "On" : "Off")
                 button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
@@ -170,7 +172,8 @@ struct PanelView: View {
     }
 
     private var tipText: String? {
-        switch hovered {
+        if tipWaits, hovered == .claude { return nil }
+        return switch hovered {
         case .add: "Add an exception"
         case .claude: model.claudeAccess ? "Claude access on" : ConnectHint.offTip
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
@@ -183,6 +186,7 @@ struct PanelView: View {
 
     private func hover(_ icon: FooterItem, _ inside: Bool) {
         if inside { hovered = icon } else if hovered == icon { hovered = nil }
+        if !inside, icon == .claude { tipWaits = false }
     }
 }
 
