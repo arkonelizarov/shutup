@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The icons at the bottom of the window: Auto-launch, Auto-update and Quit. On and off differ in shape, not only in color.
+/// The icons at the bottom of the window: Claude access, Auto-launch, Auto-update and Quit. On and off differ in shape, not only in color.
 /// On: the accent color. Off and Quit: .primary.opacity(0.68), and .primary under the pointer.
 /// Drawn by Lucide, lucide.dev, ISC License.
 enum FooterIcon: String {
@@ -8,6 +8,8 @@ enum FooterIcon: String {
     case launchOff = #"<path d="m2 2 20 20"/><path d="M8.35 2.69A10 10 0 0 1 21.3 15.65"/><path d="M19.08 19.08A10 10 0 1 1 4.92 4.92"/>"#
     case updateOn = #"<path d="m17 15-5.5 5.5L9 18"/><path d="M5 17.743A7 7 0 1 1 15.71 10h1.79a4.5 4.5 0 0 1 1.5 8.742"/>"#
     case updateOff = #"<path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>"#
+    case claudeOn = #"<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>"#
+    case claudeOff = #"<path d="M13.67 8H18a2 2 0 0 1 2 2v4.33"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M22 22 2 2"/><path d="M8 8H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 1.414-.586"/><path d="M9 13v2"/><path d="M9.67 4H12v2.33"/>"#
     case quit = #"<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>"#
 
     /// A template, so it takes the color of the text around it.

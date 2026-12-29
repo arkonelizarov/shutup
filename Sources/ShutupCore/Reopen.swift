@@ -2,8 +2,12 @@ import Foundation
 
 /// Opens the new copy of Shutup after an update has replaced the old one.
 public enum Reopen {
-    /// Only this person's copy: someone else logged in to the same Mac may have Shutup open too.
-    public static let isRunning = "/usr/bin/pgrep -U \"$(/usr/bin/id -u)\" -x Shutup"
+    /// Only this person's copy: someone else logged in to the same Mac may have Shutup open too. The programs that Claude
+    /// starts run the same file with `--mcp`, and are not the app.
+    public static let isRunning = "/usr/bin/pgrep -U \"$(/usr/bin/id -u)\" -f -x '\(app)'"
+    /// The whole command line of the app, as `pgrep -f -x` matches it: the program alone, or with the argument that an
+    /// update gives it.
+    static let app = "/.*/Shutup( --quietly)?"
 
     /// Run by `/bin/sh` with the app, the process that is ending and an argument for the new copy.
     ///
