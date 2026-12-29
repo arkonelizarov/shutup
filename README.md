@@ -40,32 +40,27 @@ own setting back. Only a small settings file stays in `~/Library/Preferences`.
 
 ## Use with Claude
 
-Claude can tell you whether your windows will stay closed after a restart, turn that on or off, let an app open as usual or
-stop it, and update Shutup.
+Claude Code can tell you whether your windows will stay closed after a restart, turn that on or off, let an app open as
+usual or stop it, and update Shutup.
 
-1. Click the robot at the bottom of the Shutup window to turn on Claude access. It is off until you do, and Claude can do
-   nothing without it.
+1. Click the robot at the bottom of the Shutup window to turn on Claude access. It is off until you do.
 2. In Terminal, run:
 
 ```bash
 claude mcp add --scope user shutup -- /Applications/Shutup.app/Contents/MacOS/Shutup --mcp
 ```
 
-3. Ask Claude in your own words, for example:
+3. Start a new Claude Code session and ask in your own words, for example:
    - "Will my windows open after I restart?"
    - "Keep my windows closed after the restart, but let Mail open as usual."
    - "Update Shutup."
 
 What Claude reads goes to its AI service: whether the switches are on, the version, and the names of your exceptions.
-Never which apps are open, and nothing from inside them.
+Turning off the robot turns off Claude access.
 
 Claude can make mistakes, or follow text it read somewhere else. Let Claude ask you before it changes something.
 
-To disconnect, run `claude mcp remove shutup`, or turn off the robot. After an update, reconnect Shutup to use the new version:
-type `/mcp` in Claude Code, or quit and reopen the Claude app.
-
-Step-by-step help, with what to do if Claude does not find Shutup: [superdone.co/shutup#claude](https://superdone.co/shutup#claude).
-The Show How button in the Shutup window opens the same page. What each tool does is listed in [docs/mcp-tools.json](docs/mcp-tools.json).
+The Show How button in the Shutup window opens the same steps: [superdone.co/shutup#claude](https://superdone.co/shutup#claude).
 
 ## Questions
 
