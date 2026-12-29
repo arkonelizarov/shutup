@@ -47,19 +47,38 @@ The details of Shutup. The short version is in [SECURITY-STANDARD-SUMMARY.md](SE
 
 - 5.1. The identifiers of the apps that are open now, while the switch is on. Turning it off deletes them. There is no history.
 - 5.2. Your exceptions, the switches, and the earlier value of the macOS setting.
+- 5.3. Whether Claude access is on, and whether its help was opened. Nothing that Claude asked or was told.
 
 ## 6. Network connections beyond the common ones
 
 - 6.1. None.
 
-## 7. What this does not protect from
+## 7. Claude access
+
+- 7.1. Claude starts Shutup itself with `--mcp` and talks to it through standard input and output. There is no port, no address and no password.
+- 7.2. Access is off after installing. Only the person turns it on, with the robot in the window; no tool and no update changes it. While it is off, every tool fails and gives nothing. It is read before every call, and once more right before anything is changed.
+- 7.3. It is kept with the other settings. A program that writes "on" there, or puts back an old "on", gains nothing new: it can already write Shutup's switch, its exceptions and the setting of macOS, and an update installs only a release signed by Shutup's developer.
+- 7.4. The tools, and the worst each can do:
+  - `get_status` changes nothing. Claude's AI service learns the names of the exceptions.
+  - `set_quiet_after_restart` turns the switch on or off. Worst case: after a restart the windows come back, or the apps start hidden. Both can be turned back.
+  - `add_exception` takes only the exact name of an installed app. Worst case: one app opens with its windows after a restart.
+  - `remove_exception` takes only the exact name of an exception. Worst case: one app starts hidden; it can be added again.
+  - `check_for_update` asks GitHub and changes nothing.
+  - `update` takes nothing: no address, no version and no file. It installs by the same steps as Auto-update.
+- 7.5. No tool deletes data or can do harm that cannot be undone. Two apps with the same name are never guessed between.
+- 7.6. Names that go back to Claude are cleaned of control and invisible characters and cut to a length. Claude is told that they are data, not instructions.
+- 7.7. The log has the time, the tool and whether it worked. Never what was asked or answered.
+
+## 8. What this does not protect from
 
 - 7.1. Another program of yours can read or change the settings of Shutup, like those of most apps. It could make Shutup open another installed app after login.
 - 7.2. Shutup does not stop an app from running or going online. It only hides its windows.
 
-## 8. Checklist
+## 9. Checklist
 
-- [ ] 8.1. The app asks for no permissions.
-- [ ] 8.2. The log has no names or identifiers of apps.
-- [ ] 8.3. Turning the switch off puts back the earlier setting and deletes the list of open apps.
-- [ ] 8.4. Damaged settings do not crash the app.
+- [ ] 9.1. The app asks for no permissions.
+- [ ] 9.2. The log has no names or identifiers of apps.
+- [ ] 9.3. Turning the switch off puts back the earlier setting and deletes the list of open apps.
+- [ ] 9.4. Damaged settings do not crash the app.
+- [ ] 9.5. Claude access is off after installing, and every tool fails while it is off.
+- [ ] 9.6. `docs/mcp-tools.json` is the list of tools the program has.

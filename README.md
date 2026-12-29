@@ -38,6 +38,30 @@ your Mac.
 To remove it, turn off the switch and Auto-launch, quit Shutup and move it to the Trash. Turning off the switch gives macOS its
 own setting back. Only a small settings file stays in `~/Library/Preferences`.
 
+## Use with Claude
+
+Claude Code can tell you whether your windows will stay closed after a restart, turn that on or off, let an app open as
+usual or stop it, and update Shutup.
+
+1. Click the robot at the bottom of the Shutup window to turn on Claude access. It is off until you do.
+2. In Terminal, run:
+
+```bash
+claude mcp add --scope user shutup -- /Applications/Shutup.app/Contents/MacOS/Shutup --mcp
+```
+
+3. Start a new Claude Code session and ask in your own words, for example:
+   - "Will my windows open after I restart?"
+   - "Keep my windows closed after the restart, but let Mail open as usual."
+   - "Update Shutup."
+
+What Claude reads goes to its AI service: whether the switches are on, the version, and the names of your exceptions.
+Turning off the robot turns off Claude access.
+
+Claude can make mistakes, or follow text it read somewhere else. Let Claude ask you before it changes something.
+
+The Show How button in the Shutup window opens the same steps: [superdone.co/shutup#claude](https://superdone.co/shutup#claude).
+
 ## Questions
 
 **What does it cost?**
@@ -71,7 +95,7 @@ this setting. Install Shutup again and turn its switch off. If that does not hel
 No.
 
 **Does it work offline?**
-Yes. Shutup goes online only to ask GitHub for new versions. It has no ads and no tracking. Every release passes its tests and a separate security review before it reaches you.
+Yes. Shutup goes online only to ask GitHub for new versions. With Claude access on, what Claude reads goes to its AI service. It has no ads and no tracking. Every release passes its tests and a separate security review before it reaches you.
 
 ---
 

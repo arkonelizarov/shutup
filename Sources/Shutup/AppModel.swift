@@ -17,6 +17,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var updateNote: String?
     /// Always what macOS says, because it can also be changed in System Settings.
     @Published private(set) var autoLaunch = false
+    /// Whether Claude may use Shutup, as it is written on the disk.
+    @Published private(set) var claudeAccess = false
+    /// The window says how to connect Claude, until the help is opened or access is turned off.
+    @Published private(set) var showsConnect = false
     /// Install new versions by itself. Turning it on checks at once.
     @Published var autoUpdate: Bool {
         didSet {
@@ -33,6 +37,9 @@ final class AppModel: ObservableObject {
     private let updater: Updater
     private let quietStart = QuietStart()
     private let openApps: OpenApps
+    private let bundleID = Bundle.main.bundleIdentifier ?? ""
+    private var listening: [NSObjectProtocol] = []
+    private var lastAsked: ContinuousClock.Instant?
     /// Opens the window again after a file was chosen: it closes when the dialog takes the keyboard.
     var openWindow: () -> Void = {}
 
@@ -43,8 +50,7 @@ final class AppModel: ObservableObject {
         openApps = OpenApps(store: defaults)
         exceptions = ChosenApp.load(from: defaults)
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
-        func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
-        updater = Updater(repository: info("ShutupUpdateRepository"), team: info("ShutupTeam"))
+        updater = Updater()
     }
 
     /// `mayRestart` says whether an update would disturb nobody, also given whether a quiet start is going on, and `atLogin`
@@ -59,11 +65,17 @@ final class AppModel: ObservableObject {
                 if isOn { openApps.start() }
             }
         }
+        readAccess()
+        listen()
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: { [quietStart] in mayRestart(quietStart.isRunning) })
     }
 
     func setOn(_ on: Bool) {
+        // One change at a time, with the program that Claude starts.
+        let held = Shared.lock(Shared.settingsLock(bundleID: bundleID))
+        defer { withExtendedLifetime(held) {} }
+        Shared.refresh(bundleID: bundleID)
         let result = choice.set(on)
         isOn = choice.isOn
         message = switch result {
@@ -82,6 +94,8 @@ final class AppModel: ObservableObject {
     /// The window opens. Auto-launch and the setting of macOS may have been changed elsewhere meanwhile.
     func opened() {
         readSystem()
+        readAccess()
+        readExceptions()
         if message == nil { message = Notice.next(isOn: isOn, autoLaunch: autoLaunch, isPassing: isPassing, store: defaults) }
     }
 
@@ -112,8 +126,7 @@ final class AppModel: ObservableObject {
 
     func add(_ app: AppInfo) {
         closeList()
-        guard !exceptions.contains(where: { $0.id == app.id }) else { return }
-        save(exceptions + [ChosenApp(id: app.id, name: app.name)])
+        save { apps in apps.contains { $0.id == app.id } ? apps : apps + [ChosenApp(id: app.id, name: app.name)] }
     }
 
     /// For apps outside the usual folders.
@@ -136,7 +149,7 @@ final class AppModel: ObservableObject {
 
     func remove(_ app: ChosenApp) {
         if selected == app.id { selected = Selection.afterDeleting(app.id, in: exceptions.map(\.id)) }
-        save(exceptions.filter { $0.id != app.id })
+        save { $0.filter { $0.id != app.id } }
     }
 
     /// False if there is nothing to choose from.
@@ -152,9 +165,88 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    private func save(_ new: [ChosenApp]) {
-        exceptions = new
+    /// Changes the list as it is on the disk now, under the lock: Claude may have changed it since the window read it.
+    private func save(_ edit: ([ChosenApp]) -> [ChosenApp]) {
+        let held = Shared.lock(Shared.settingsLock(bundleID: bundleID))
+        defer { withExtendedLifetime(held) {} }
+        Shared.refresh(bundleID: bundleID)
+        let new = edit(ChosenApp.load(from: defaults))
         ChosenApp.save(new, to: defaults)
+        exceptions = new
+    }
+
+    private func readExceptions() {
+        Shared.refresh(bundleID: bundleID)
+        let saved = ChosenApp.load(from: defaults)
+        if exceptions != saved { exceptions = saved }
+        if let selected, !saved.contains(where: { $0.id == selected }) { self.selected = nil }
+    }
+
+    // MARK: - Claude
+
+    /// The program that Claude starts tells the app about a change, or asks it for an update. Neither message carries
+    /// anything: the app reads its own settings again, or looks for a release by its own rules.
+    private func listen() {
+        let center = DistributedNotificationCenter.default()
+        listening = [
+            center.addObserver(forName: Shared.changed, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.changedElsewhere() }
+            },
+            center.addObserver(forName: Shared.updateNow, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateAsked() }
+            },
+        ]
+    }
+
+    /// Claude changed the switch or the exceptions. Remembering which apps are open follows the switch.
+    private func changedElsewhere() {
+        let wasOn = isOn
+        Shared.refresh(bundleID: bundleID)
+        readSystem()
+        readExceptions()
+        guard isOn != wasOn else { return }
+        if isOn {
+            openApps.start()
+        } else {
+            quietStart.stop()
+            openApps.stop()
+        }
+    }
+
+    /// What is written, read again: also changed by `defaults write`, and the window shows only what is true.
+    @discardableResult
+    private func readAccess() -> Bool {
+        let isOn = ClaudeAccess.isOn(bundleID: bundleID)
+        if claudeAccess != isOn { claudeAccess = isOn }
+        let connect = ConnectHint(defaults).isShown(accessOn: isOn)
+        if showsConnect != connect { showsConnect = connect }
+        return isOn
+    }
+
+    func setClaudeAccess(_ on: Bool) {
+        defaults.set(on, forKey: ClaudeAccess.key)
+        ConnectHint(defaults).accessChanged()
+        let isOn = readAccess()
+        // The line in the header says what to do next; it stays until the help is opened.
+        message = isOn != on ? "Could not change Claude access. It stays \(isOn ? "on" : "off")." : nil
+    }
+
+    /// "Show How": the help on the website, how to connect Claude.
+    func showConnectHelp() {
+        ConnectHint(defaults).helpShown()
+        readAccess()
+        NSWorkspace.shared.open(ConnectHint.help)
+    }
+
+    /// Claude asked for an update: installed by the usual rules, also with Auto-update off, while access stays on.
+    /// At most once a minute, so that a flood of requests does not send Shutup to GitHub each time.
+    private func updateAsked() {
+        let clock = ContinuousClock()
+        if let last = lastAsked, clock.now - last < ClaudeUpdate.checkPause { return }
+        guard readAccess() else { return }
+        lastAsked = clock.now
+        let updater = updater, stillOn: @MainActor () -> Bool = { [weak self] in self?.readAccess() ?? false }
+        Task { await updater.check(asked: stillOn) }
     }
 
     // MARK: - Auto-launch
@@ -184,20 +276,5 @@ final class AppModel: ObservableObject {
                 throw error
             }
         }
-    }
-}
-
-/// The user's setting for all apps, the one `defaults write -g ApplePersistence` changes.
-private struct ApplePersistence: SystemSetting {
-    private let key = "ApplePersistence" as CFString
-
-    func read() -> Any? {
-        CFPreferencesCopyValue(key, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-    }
-
-    func write(_ value: Any?) {
-        CFPreferencesSetValue(key, value as CFPropertyList?, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        // `Reopening` reads it back, so a refusal does not go unnoticed.
-        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 }

@@ -1,12 +1,14 @@
 import ShutupCore
 import SwiftUI
 
-enum FooterItem { case add, launch, update, quit }
+enum FooterItem { case add, claude, launch, update, quit }
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
     @State var hovered: FooterItem?
+    /// The robot was just clicked: its tip waits until the pointer leaves and comes back, so it does not cover the strip.
+    @State var tipWaits = false
     /// The exception under the pointer.
     @State var hoveredApp: String?
 
@@ -34,6 +36,8 @@ struct PanelView: View {
         } else {
             rows
         }
+        // Right above the icons, after the robot was turned on. The window grows by its height; nothing is covered.
+        if model.showsConnect { connect }
         footer
     }
 
@@ -51,6 +55,22 @@ struct PanelView: View {
                 .toggleStyle(.switch).controlSize(.small).tint(.green).labelsHidden()
         }
         .frame(height: 19)
+    }
+
+    /// After Claude access is turned on: what to do next, with the way to the help. The same strip in every Superdone app.
+    private var connect: some View {
+        HStack(spacing: 8) {
+            Text(ConnectHint.title).font(.callout)
+            Spacer(minLength: 0)
+            Button(ConnectHint.button) { model.showConnectHelp() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityHint("Opens the instructions on superdone.co")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
     }
 
     /// While the switch is off, the rows are paler but still work, so their text stays easy to read.
@@ -99,9 +119,13 @@ struct PanelView: View {
                 .foregroundStyle(.primary)
                 .onHover { hover(.add, $0) }
                 .accessibilityLabel("Add an exception")
-            Spacer().overlay(alignment: hovered == .add ? .leading : .trailing) { tip }
+            // A long tip grows upwards, over the list, and never past the bottom of the window.
+            Spacer().frame(height: 16).overlay(alignment: hovered == .add ? .bottomLeading : .bottomTrailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
+                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { tipWaits = true; model.setClaudeAccess(!model.claudeAccess) }
+                    .accessibilityLabel("Claude access")
+                    .accessibilityValue(model.claudeAccess ? "On" : "Off")
                 button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
                     .accessibilityLabel("Auto-launch")
                     .accessibilityValue(model.autoLaunch ? "On" : "Off")
@@ -134,8 +158,8 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                // The longest one needs two lines beside the icons.
-                .lineLimit(2)
+                // The longest one needs several lines beside the icons.
+                .lineLimit(5)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -148,8 +172,10 @@ struct PanelView: View {
     }
 
     private var tipText: String? {
-        switch hovered {
+        if tipWaits, hovered == .claude { return nil }
+        return switch hovered {
         case .add: "Add an exception"
+        case .claude: model.claudeAccess ? "Claude access on" : ConnectHint.offTip
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
         case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
@@ -160,6 +186,7 @@ struct PanelView: View {
 
     private func hover(_ icon: FooterItem, _ inside: Bool) {
         if inside { hovered = icon } else if hovered == icon { hovered = nil }
+        if !inside, icon == .claude { tipWaits = false }
     }
 }
 

@@ -33,6 +33,12 @@ The details are in [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 
 - 5.1. None besides GitHub, as described above.
 
-## 6. What this does not protect from
+## 6. Claude access
 
-- 6.1. Hidden apps still run and can go online.
+- 6.1. Off until you turn it on with the robot in the window. Claude can then read and change the switch and the exceptions, and update Shutup.
+- 6.2. What Claude reads goes to its AI service: the switches, the version and the names of your exceptions.
+- 6.3. No tool can delete data or do harm that cannot be undone.
+
+## 7. What this does not protect from
+
+- 7.1. Hidden apps still run and can go online.

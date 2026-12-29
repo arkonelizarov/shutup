@@ -7,6 +7,8 @@ import ShutupCore
     @Published var isOn = AppModel.sample.isOn
     @Published var autoLaunch = true
     @Published var autoUpdate = true
+    @Published var claudeAccess = CommandLine.arguments.contains("claude")
+    @Published var showsConnect = CommandLine.arguments.contains("claude")
     @Published var updateNote: String?
     @Published var selected = CommandLine.arguments.contains("chosen") ? "com.apple.iCal" : nil
     @Published var message: String?
@@ -26,6 +28,8 @@ import ShutupCore
     }
     func setOn(_ on: Bool) { isOn = on }
     func setAutoLaunch(_ on: Bool) { autoLaunch = on }
+    func setClaudeAccess(_ on: Bool) { claudeAccess = on }
+    func showConnectHelp() {}
     func openList() {}
     func closeList() {}
     func chooseApp() {}

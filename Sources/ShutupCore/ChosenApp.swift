@@ -26,6 +26,13 @@ public struct ChosenApp: Codable, Equatable, Identifiable, Sendable {
         return []
     }
 
+    /// The saved list as it is, changing nothing. Nil if it is damaged: only the window puts a damaged list aside and says so.
+    public static func read(from store: any SettingsStore) -> [ChosenApp]? {
+        guard let saved = store.object(forKey: key) else { return [] }
+        guard let data = saved as? Data else { return nil }
+        return try? JSONDecoder().decode([ChosenApp].self, from: data)
+    }
+
     public static func save(_ apps: [ChosenApp], to store: any SettingsStore) {
         // Encoding names and identifiers cannot fail.
         store.set(try? JSONEncoder().encode(apps), forKey: key)

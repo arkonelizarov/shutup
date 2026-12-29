@@ -2,14 +2,69 @@ import AppKit
 import Security
 import ShutupCore
 
-/// Installs new releases from GitHub by itself. A download is used only if it is signed with the
-/// same team's Developer ID, notarized by Apple and newer than this copy; otherwise it is ignored.
+/// The steps of every update, for the app and for the program that Claude starts: one way to install. A download is used
+/// only if it is signed with the same team's Developer ID, notarized by Apple and newer than the installed copy, in both
+/// its version and its build number.
+struct UpdateSteps: Sendable {
+    let repository: String
+    let team: String
+    let bundleID: String
+    let installed: URL
+
+    static var standard: UpdateSteps {
+        func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+        return UpdateSteps(repository: info("ShutupUpdateRepository"), team: info("ShutupTeam"), bundleID: Bundle.main.bundleIdentifier ?? "",
+                           installed: Bundle.main.bundleURL)
+    }
+
+    var isSet: Bool { !repository.isEmpty && !team.isEmpty }
+    /// Also false when macOS runs a fresh download from a read-only place.
+    var canReplace: Bool { FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) }
+
+    func latest(session: URLSession) async throws -> Release { try await Download.latest(of: repository, session: session) }
+
+    /// Downloads and checks the app; it is not installed yet.
+    func fetch(_ release: Release, session: URLSession, to folder: URL) async throws -> URL {
+        let app = try await Download.app(release, session: session, to: folder)
+        try await verify(app, release)
+        return app
+    }
+
+    /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
+    /// the release promised. Off the main thread, because it takes a while.
+    @concurrent
+    func verify(_ app: URL, _ release: Release) async throws {
+        guard isSigned(app) else { throw ShutupError("The download is not signed by Shutup's developer.") }
+        guard release.mayReplace(installed, with: app) else { throw ShutupError("The download is not a newer build than this copy.") }
+    }
+
+    func isSigned(_ app: URL) -> Bool {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        let text = Signature.requirement(identifier: bundleID, team: team)
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+
+    /// Swaps the app in one step, under the update lock. `check` runs under the lock right before, and stops it by
+    /// throwing: much may have changed while the download was checked and the lock was waited for.
+    func replace(with app: URL, check: () throws -> Void = {}) throws {
+        guard let held = Shared.lock(Shared.updateLock(bundleID: bundleID), waiting: .seconds(30)) else {
+            throw ShutupError("Another update is being installed.")
+        }
+        defer { withExtendedLifetime(held) {} }
+        try check()
+        try Install.replace(installed, with: app)
+    }
+}
+
+/// Installs new releases from GitHub by itself, and when Claude asks for one.
 @MainActor
 final class Updater {
-    private let repository: String
-    private let team: String
-    private let bundleID = Bundle.main.bundleIdentifier ?? ""
-    private let installed = Bundle.main.bundleURL
+    private let steps: UpdateSteps
+    private nonisolated var installed: URL { steps.installed }
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
     private let session = URLSession(configuration: Download.settings)
@@ -20,10 +75,7 @@ final class Updater {
     /// What the updater is doing, in a few words, or nil when there is nothing to say.
     var onNote: (String?) -> Void = { _ in }
 
-    init(repository: String, team: String) {
-        self.repository = repository
-        self.team = team
-    }
+    init(steps: UpdateSteps = .standard) { self.steps = steps }
 
     /// Checks a minute after launch and then every hour, while `isEnabled` says so.
     func start(isEnabled: @escaping @MainActor () -> Bool, mayRestart: @escaping @MainActor () -> Bool) {
@@ -38,9 +90,11 @@ final class Updater {
         }
     }
 
-    /// Looks for a newer release right now and installs it.
-    func check() async {
-        guard !repository.isEmpty, !team.isEmpty, isEnabled(), !isRunning else { return }
+    /// Looks for a newer release right now and installs it. `asked` is a request from Claude: it is followed even with
+    /// Auto-update off, while `asked` says Claude access is still on.
+    func check(asked: (@MainActor () -> Bool)? = nil) async {
+        let isEnabled = asked ?? isEnabled
+        guard steps.isSet, isEnabled(), !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
         clearing?.cancel()
@@ -48,18 +102,16 @@ final class Updater {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shutup-update-" + UUID().uuidString)
         defer { Unpack.remove(folder) }
         do {
-            let release = try await Download.latest(of: repository, session: session)
+            let release = try await steps.latest(session: session)
             if try release.isNewer(than: installed) {
-                // Also when macOS runs a fresh download from a read-only place.
-                guard FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
+                guard steps.canReplace else {
                     onNote("Move Shutup to Applications to update")
                     return
                 }
                 onNote("Updating to \(release.version)…")
-                let app = try await Download.app(release, session: session, to: folder)
-                try await verify(app, release)
+                let app = try await steps.fetch(release, session: session, to: folder)
                 try await Install.whenAllowed(isEnabled: isEnabled, mayRestart: mayRestart,
-                                              verify: { try await self.verify(app, release) },
+                                              verify: { try await self.steps.verify(app, release) },
                                               install: { try self.install(app, from: folder) })
                 onNote(nil)
                 return
@@ -77,26 +129,9 @@ final class Updater {
         }
     }
 
-    /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
-    /// the release promised. Off the main thread, because it takes a while.
-    nonisolated private func verify(_ app: URL, _ release: Release) async throws {
-        var code: SecStaticCode?
-        var requirement: SecRequirement?
-        let text = Signature.requirement(identifier: bundleID, team: team)
-        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
-            throw ShutupError("Could not check the download.")
-        }
-        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
-        guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
-            throw ShutupError("The download is not signed by Shutup's developer.")
-        }
-        guard release.mayReplace(installed, with: app) else { throw ShutupError("The download is not a newer build than this copy.") }
-    }
-
     /// Swaps the app in place and opens the new copy quietly, once this one is gone.
     private func install(_ app: URL, from folder: URL) throws {
-        try Install.replace(installed, with: app)
+        try steps.replace(with: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
